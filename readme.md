@@ -161,7 +161,7 @@ Two small encoding details keep dispatch canonical across all 16 digits:
 - Step `0` is prepended outside the `OP_BEGIN ... OP_UNTIL` loop using `<0x780100>` (`OP_OVER <0x00>`) because `OP_0` (`0x00`) pushes an empty byte string rather than the 1-byte zero required by compressed ADRS encoding, whereas steps `1..14` map directly to `OP_1..OP_14` (`0x51..0x5E`).
 - Inside `fn_wots_pk`, the dynamic target ID is built with `<0x5051> OP_SWAP <1> OP_NUM2BIN OP_CAT`, ensuring digit `0` (empty VM integer) serializes as `0x00` (`0x505100`) and digits `1..15` serialize as `0x01..0x0f` (`0x505101..0x50510f`).
 
-Crucially, `verifier_body` never reads stack items deeper than its 4 arguments and pops every element it pushes onto the altstack. It is a **pure `(4 -> 1)` function** with internal call depth 2 (`0x505111 -> 0x50510d`).
+Crucially, `verifier_body` never reads stack items deeper than its 4 arguments and pops every element it pushes onto the altstack. It is a **fail-fast `(4 -> 1)` verifier** with internal call depth 2 (`0x505111 -> 0x50510d`): Section 1 aborts via `*VERIFY` on malformed inputs, wrong `pk_hash`, or failed Schnorr/CDS checks, while Section 7 exits with `OP_EQUAL` so tail calls satisfy `CLEANSTACK` directly without an extra `OP_1`.
 
 ## Operational Boundaries and VM Resource Budgets
 
@@ -234,10 +234,10 @@ Place timelocks, CashTokens introspection checks, or sighash-flag policies betwe
 Enforcing a specific sighash flag (such as `SIGHASH_ALL | SIGHASH_FORKID | SIGHASH_UTXOS`, `0x61`) requires **zero edits to `verifier_body`**. After `[1]` verifies and pops `filler` (and before `[2]` pushes `pk_hash`), the stack is `[compound_sig, compound_pk, mid]`, so `compound_sig` sits at depth `2` and a 9-byte prefix pins its trailing `ht` byte cleanly:
 
 ```text
-// [1] Reduced non-malleable filler check (21B guards below + ~17k opCost -> keep F = 1024,
+// [1] Non-malleable filler check (21B guards below + ~18k opCost -> F = 1026 per rule,
 //     or reduce by B_code - ceil(C_extra / 798) when guards are cheap)
 // Unlocking stack on entry: [compound_sig, compound_pk, mid, filler(F zero bytes)]
-<0> <1024> OP_NUM2BIN OP_EQUALVERIFY
+<0> <1026> OP_NUM2BIN OP_EQUALVERIFY
 
 // Enforce SIGHASH_ALL|FORKID|UTXOS (0x61) WITHOUT editing verifier_body (9 bytes):
 // Stack: [compound_sig, compound_pk, mid]
@@ -258,7 +258,7 @@ Because Section 1 of `verifier_body` subsequently enforces exact lengths (`1 + 6
 
 ### Pattern 2: Appending Post-Verifier Logic
 
-To execute follow-on logic only after hybrid verification passes, append `OP_VERIFY` immediately after `verifier_body` (or after `<0x5051> OP_INVOKE`). On exit, `verifier_body` has consumed `[compound_sig, compound_pk, mid, pk_hash]`, restored the altstack, and preserved any deeper stack items.
+To execute follow-on logic only after hybrid verification passes, append `OP_VERIFY` immediately after `verifier_body` (or after `<0x5051> OP_INVOKE`). On exit, `verifier_body` has consumed `[compound_sig, compound_pk, mid, pk_hash]`, restored the altstack, and preserved any deeper stack items. Because Section 1 aborts via `*VERIFY` rather than returning `false` on malformed inputs or Schnorr/CDS failures, never use `verifier_body` as a soft-failing condition for `OP_IF ... OP_ELSE ...`; treat it as an asserting predicate (bare in tail position to satisfy `CLEANSTACK`, or followed by `OP_VERIFY` mid-script).
 
 ### Pattern 3: MAST-Style Lazy Loading via `<0x5051> OP_DEFINE`
 
@@ -386,7 +386,7 @@ where $e_1 = \text{SHA256}(r \parallel P \parallel m_1) \bmod n,\; e_2 = \text{S
 Modeling SHA-256 as a quantum random oracle:
 
 1. **Mod-n wraparound is negligible.** Congruence modulo n occurs either via exact 256-bit hash equality (probability 2⁻²⁵⁶ per trial) or via two distinct digests differing by ±n. Since $2^{256} - n \approx 2^{128.35}$, a random 256-bit digest falls in [n, 2²⁵⁶) with probability ≈ $2^{-127.65}$, adding only ≈ $2 \cdot 2^{-127.65} \cdot 2^{-256} \approx 2^{-382.65}$ per trial—negligible relative to 2⁻²⁵⁶. (Even if the adversary first searches over r to force $\text{SHA256}(r \parallel P \parallel M)$ into the two-representative band $[0, 2^{256}-n) \cup [n, 2^{256})$—costing $\approx 2^{126.65}$ classical or $\approx 2^{63.3}$ quantum queries—having two congruent target digests instead of one speeds up the subsequent $m_1$ search by at most $2\times$ classically or $\sqrt{2}\times$ quantumly, leaving the asymptotic bounds unchanged.)
-2. **No birthday shortcut.** Because the *same* r must appear as the prefix of both `SHA256(r || P || m_1)` and `SHA256(r || P || M)`, an adversary cannot build independent tables over distinct `r_a ≠ r_b` and collide them. Evaluating T distinct values of r with $q_t \le q$ target challenges and $K_t$ candidate challenges for each $r_t$ costs $Q = \sum_{t=1}^{T}(q_t + K_t)$ queries while testing at most $\sum_{t=1}^{T} q_t K_t \le q \sum_{t=1}^{T} K_t \le Qq$ same-r pairs (strictly linear in Q, with no Q² birthday gain); for each fixed r, `r || P[0..31]` fills SHA-256 block 1, allowing midstate reuse for at most a 2x constant-factor speedup per candidate m₁, which does not affect the asymptotic bounds.
+2. **No birthday shortcut.** Because the *same* r must appear as the prefix of both `SHA256(r || P || m_1)` and `SHA256(r || P || M)`, an adversary cannot build independent tables over distinct `r_a ≠ r_b` and collide them. Evaluating T distinct values of r with $q_t \le q$ target challenges and $K_t$ candidate challenges for each $r_t$ costs $Q = \sum_{t=1}^{T}(q_t + K_t)$ queries while testing at most $\sum_{t=1}^{T} q_t K_t \le q \sum_{t=1}^{T} K_t \le Qq$ same-r pairs (strictly linear in Q, with no Q² birthday gain); the same obstruction blocks quantum collision/claw-finding shortcuts, since even an adversary handed the full target set `{SHA256(r || P || M_i)}` for every r at zero query cost still hits a match (or mod-n twin) on each fresh `(r, m_1)` query with probability at most O(q / 2²⁵⁶), reducing directly to multi-target preimage search. For each fixed r, `r || P[0..31]` fills SHA-256 block 1, allowing midstate reuse for at most a 2x constant-factor speedup per candidate m₁, which does not affect the asymptotic bounds.
 3. **Single- and multi-target query bounds.** For a single observed SLH-DSA signature on M, breaking binding requires $\Omega(2^{256})$ classical queries or $\Omega(2^{128})$ quantum queries (Grover bound). Across q observed SLH-DSA signatures on distinct messages $M_1, \dots, M_q$ under the same key, the multi-target second-preimage bound is $\Omega(2^{256}/q)$ classical queries and $\Omega(2^{128}/\sqrt{q})$ quantum queries—remaining far above NIST Level 1 security (e.g., ≥ 118-bit quantum query complexity even at q = 2²⁰ reused signatures, versus ≈ 2⁶⁴ Grover queries for AES-128).
 
 ### Theorem 2 (Hybrid Unforgeability)
