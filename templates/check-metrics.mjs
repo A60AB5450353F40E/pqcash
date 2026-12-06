@@ -91,6 +91,7 @@ const redeemBodyMatches =
   '0x' + libauth.binToHex(libauth.sha256.hash(redeemBodyBytes)) ===
     verifierBodySha256;
 const prevoutCanonical =
+  raw.scripts.prevout_0.lockingType === 'p2sh32' &&
   preambleHex === CANONICAL_PREAMBLE_HEX &&
   (isBlankPlaceholder || pkPushOp === 0x20) &&
   redeemBodyMatches;
@@ -123,45 +124,44 @@ if (!hasScenario) {
     note: 'Stub scenario (blank template); skipped VM execution',
   });
   if (!prevoutCanonical || !verifierBodyCanonical) process.exitCode = 1;
-  process.exit();
-}
+} else {
+  const generated = compiler.generateScenario({
+    unlockingScriptId: 'input_0',
+    scenarioId: 'debug_tx_input_0',
+    debug: true,
+  });
+  if (typeof generated === 'string') throw new Error(generated);
 
-const generated = compiler.generateScenario({
-  unlockingScriptId: 'input_0',
-  scenarioId: 'debug_tx_input_0',
-  debug: true,
-});
-if (typeof generated === 'string') throw new Error(generated);
+  // createVirtualMachineBch2026() defaults to standard relay rules (BCH_2026_05)
+  const vm = await vmFactory();
+  const program = generated.scenario.program;
+  const verified = vm.verify(program);
+  const final =
+    typeof vm.evaluate === 'function'
+      ? vm.evaluate(program)
+      : vm.debug(program).at(-1);
+  const L =
+    program.transaction.inputs[program.inputIndex].unlockingBytecode.length;
 
-// createVirtualMachineBch2026() defaults to standard relay rules (BCH_2026_05)
-const vm = await vmFactory();
-const program = generated.scenario.program;
-const verified = vm.verify(program);
-const final =
-  typeof vm.evaluate === 'function'
-    ? vm.evaluate(program)
-    : vm.debug(program).at(-1);
-const L =
-  program.transaction.inputs[program.inputIndex].unlockingBytecode.length;
+  console.log({
+    verified,
+    prevoutCanonical,
+    prevoutLen: redeemRes.bytecode.length,
+    verifierBodyLen,
+    ...helperLengths,
+    verifierBodySha256,
+    verifierBodyCanonical,
+    unlockingBytecodeLen: L,
+    operationCost: final?.metrics?.operationCost ?? final?.operationCost,
+    operationCostLimit: (L + 41) * 800,
+    hashDigestIterations:
+      final?.metrics?.hashDigestIterations ?? final?.hashDigestIterations,
+    hashDigestIterationsLimit: Math.floor((L + 41) / 2),
+    sigChecks: final?.signedMessages?.length,
+    sigChecksLimit: Math.floor((L + 41) / 43),
+  });
 
-console.log({
-  verified,
-  prevoutCanonical,
-  prevoutLen: redeemRes.bytecode.length,
-  verifierBodyLen,
-  ...helperLengths,
-  verifierBodySha256,
-  verifierBodyCanonical,
-  unlockingBytecodeLen: L,
-  operationCost: final?.metrics?.operationCost ?? final?.operationCost,
-  operationCostLimit: (L + 41) * 800,
-  hashDigestIterations:
-    final?.metrics?.hashDigestIterations ?? final?.hashDigestIterations,
-  hashDigestIterationsLimit: Math.floor((L + 41) / 2),
-  sigChecks: final?.signedMessages?.length,
-  sigChecksLimit: Math.floor((L + 41) / 43),
-});
-
-if (verified !== true || !prevoutCanonical || !verifierBodyCanonical) {
-  process.exitCode = 1;
+  if (verified !== true || !prevoutCanonical || !verifierBodyCanonical) {
+    process.exitCode = 1;
+  }
 }
