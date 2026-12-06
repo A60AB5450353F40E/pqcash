@@ -35,7 +35,7 @@ This script and CHIP-2026-06 v0.2[\[2\]](https://gitlab.com/mainnet-pat/chip-202
 | Single-input unlock size | 9,745 bytes | ~7,992 bytes (P2PKH) |
 | Supported sighash flags | All BCH flags | All BCH flags |
 | Double-Spend Proof (DSP) | Ready via 12B P2SH32 self-pinning (needs node policy) | Native P2PKH20 via existing opaque-blob wire |
-| Validation cost model | ~4,345 SHA-256 iters, ~7.18M opCost in CashVM | Native C verifier (sigcheck cost = 33) |
+| Validation cost model | ~4,360 SHA-256 iters, ~7.23M opCost (standard CashVM) | Native C verifier (sigcheck cost = 33) |
 | Tail VM-limit retry risk | <0.1% (reroll via opt_rand) | None (worst-case sigcheck calibrated) |
 | Custom contract composability | Drop-in (~1,288B room) or MAST via 0x5051 OP_DEFINE | Native OP_CHECKSIG / OP_CHECKDATASIG |
 
@@ -184,26 +184,28 @@ Under `BCH_2026_05` consensus and standard relay rules, every spending input is 
 
 ### VM Budget Profile
 
-| Resource | Consensus Limit Formula | Budget at L = 9,745 | Typical Verifier Usage | Status |
+| Resource | Standard Limit Formula | Budget at L = 9,745 | Typical Verifier Usage | Status |
 | --- | --- | --- | --- | --- |
 | unlockingBytecode | 10,000 bytes | 10,000 | 9,745 | 255B spare |
 | Max stack element | 10,000 bytes | 10,000 | 7,922 (compound_sig) | Safe |
 | sigChecks | floor((L + 41) / 43) | 227 | 2 (CS + CDS) | Abundant |
-| opCost | (L + 41) * 800 | 7,828,800 | ~7,180,000 avg (~91.7%; ~7.57M near hash ceiling) | Tight (co-binding) |
-| hashDigestIterations | floor((L + 41) / 2) | 4,893 | ~4,345 avg (~159 std dev) | Primary binding constraint |
+| opCost | (L + 41) * 800 | 7,828,800 | ~7,226,000 avg (~92.3%; ~7.66M near hash ceiling) | Tight (co-binding) |
+| hashDigestIterations | floor((L + 41) / 2) | 4,893 | ~4,360 avg (~159 std dev) | Primary binding constraint |
+
+*(Under CHIP-2021-05, `floor((L + 41) / 2)` and `192` `opCost` per hash iteration are the **standard relay** limits; block consensus relaxes these to `floor((L + 41) * 7 / 2)` = `34,251` hash iterations and `64` `opCost` per hash iteration, while keeping the `(L + 41) * 800` `opCost` ceiling.)*
 
 ### Hash-Iteration Accounting and the 1,024-Byte Filler
 
-Under CHIP-2021-05[\[4\]](https://github.com/bitjson/bch-vm-limits/), a SHA-256 call over $b$ bytes consumes $1 + \lfloor (b + 8) / 64 \rfloor$ compression iterations (`OP_HASH256` adds a second pass over the 32-byte intermediate). Every SLH-DSA-SHA2-128s tweakable hash prefixes the 64-byte padded `PK.seed` and a 22-byte compressed `ADRS`, placing WOTS+ steps and FORS leaves at 102 bytes and Merkle internal nodes at 118 bytes—each costing **2 iterations per hash** (and ~1,406 `opCost` per WOTS+ step):
+Under CHIP-2021-05[\[4\]](https://github.com/bitjson/bch-vm-limits/), a single-round SHA-256 call over $b$ bytes consumes $1 + \lfloor (b + 8) / 64 \rfloor$ compression iterations; double-hash operations (`OP_HASH256` and `OP_CHECKSIGVERIFY`) add `+1` for the final 32-byte pass. Every SLH-DSA-SHA2-128s tweakable hash prefixes the 64-byte padded `PK.seed` and a 22-byte compressed `ADRS`, placing WOTS+ steps and FORS leaves at 102 bytes and Merkle internal nodes at 118 bytes—each costing **2 iterations per hash** (and exactly **1,623** standard `opCost` per WOTS+ step, or 1,367 under consensus rules):
 
 - **`P2SH32` lock + segment `[0]` self-pinning**: Two `OP_HASH256` evaluations over the 690B `redeemScript` (once in the `P2SH32` locking script, once via `OP_ACTIVEBYTECODE OP_HASH256`) = **24 iterations** (moving the 1,024B zero blob out of `redeemScript` into `input_0` cuts this from 58 to 24).
-- **Segment `[1]` filler check**: `<0> <1024> OP_NUM2BIN OP_EQUALVERIFY` = **0 iterations** (~2,450 `opCost`).
-- **Section 1 & $H_{\text{msg}}$**: `OP_HASH256` on 66B `compound_pk` + `OP_SHA256` on 32B `mid` + CDS internal SHA-256 + two 2-block hashes in $H_{\text{msg}}$ = **9 iterations**.
+- **Segment `[1]` filler check**: `<0> <1024> OP_NUM2BIN OP_EQUALVERIFY` = **0 iterations** (`1,427` `opCost`; `2,551` including `input_0`'s push).
+- **Section 1 & $H_{\text{msg}}$**: `OP_HASH256` on 66B `compound_pk` (3) + `OP_CHECKSIGVERIFY` over the 849B/881B top-level BIP143/BCH signing serialization (15; 16 if `SIGHASH_UTXOS` plus a $\ge 33$B CashTokens prefix crosses 888B) + `OP_CHECKDATASIGVERIFY` single-round SHA-256 on 32B `mid` (1) + `OP_SHA256` on 32B `mid` (1) + two 2-block hashes in $H_{\text{msg}}$ (4) = **24 iterations**.
 - **FORS verification ($k=14, a=12$)**: $14 \times 2 = 28$ leaf + $14 \times 12 \times 2 = 336$ Merkle + 5 (`FORS_ROOTS`, 310B) = **369 iterations**.
 - **XMSS fixed work ($d=7, h'=9$)**: $7 \times 9 \times 2 = 126$ Merkle + $7 \times 11 = 77$ (`WOTS_PK`, 646B) = **203 iterations**.
 - **WOTS+ hash chains (variable)**: Across 7 layers $\times$ 35 chains (245 chains), each nibble $d_i \in \{0,\dots,15\}$ runs $15 - d_i$ steps. Each layer averages 240 message steps plus ~27 checksum steps, totaling $\approx 1{,}870$ steps, or **$\approx 3{,}740$ iterations** ($\sigma \approx 159$ iterations across 7 layers, with mild right-skew from checksum carry transitions).
 
-Total expected consumption is **$\approx 4{,}345$ iterations** and **$\approx 7.18\text{M}$ `opCost`** against budgets of **4,893 iterations** (~548 iterations margin, $\approx 3.45\sigma$, >99.9% first-try pass rate) and **7,828,800 `opCost`** (~650k average margin; ~260k remaining even right at the 4,893-iteration ceiling). Without the 1,024-byte filler, $L = 8{,}712$ bytes yields only 4,376 iterations and 7,002,400 `opCost`—causing most valid signatures to fail on `opCost` and nearly half to fail on `hashDigestIterations`. In the rare upper tail (<0.1%), the signer simply re-signs with FIPS 205 hedged signing (fresh `opt_rand` rerolls `R` and all downstream digests without modifying the transaction) or increments `nLockTime`.
+Fixed work totals exactly **620 iterations**, giving $\text{total} = 620 + 2W$ (for example, the mainnet debug vector's measured `4,040` iterations corresponds to exactly $W = 1{,}710$ WOTS+ steps). Expected consumption is **$\approx 4{,}360$ iterations** and **$\approx 7.23\text{M}$ standard `opCost`** against standard relay budgets of **4,893 iterations** (~533 iterations margin, $\approx 3.34\sigma$, >99.9% first-try pass rate) and **7,828,800 `opCost`** (~603k average margin; ~171k remaining even at the 4,892-iteration ceiling, $W = 2{,}136$). Without the 1,024-byte filler, $L = 8{,}712$ bytes yields only 4,376 iterations and 7,002,400 `opCost`—causing the vast majority of valid signatures to fail on `opCost` and nearly half to fail on `hashDigestIterations`. In the rare upper tail (<0.1%), the signer simply re-signs with FIPS 205 hedged signing (fresh `opt_rand` rerolls `R` and all downstream digests without modifying the transaction) or increments `nLockTime`.
 
 ## Extending and Composing `verifier_body` Without Editing It
 
@@ -211,7 +213,7 @@ Because `verifier_body` is a pure `(4 -> 1)` function with a single constant `SH
 
 ### The Filler-Replacement Rule
 
-Inside custom contracts that embed `verifier_body` inline, custom opcodes and extra unlocking arguments replace `[1]`'s zero-byte filler 1-for-1 without reducing the hash budget. Let $B_{\text{code}}$ be the byte length of added opcodes, $B_{\text{args}}$ be the serialized byte length of any extra unlocking pushes, and $H_{\text{extra}}$ be extra SHA-256 iterations executed by the custom logic. Set the reduced filler length $F$ (in bytes) in `<0> <F> OP_NUM2BIN OP_EQUALVERIFY` to:
+Inside custom contracts that embed `verifier_body` inline, custom opcodes and extra unlocking arguments replace `[1]`'s zero-byte filler 1-for-1 without reducing the hash budget. Let $B_{\text{code}}$ be the byte length of added opcodes, $B_{\text{args}}$ be the serialized byte length of any extra unlocking pushes, and $H_{\text{extra}}$ be extra SHA-256 iterations incurred by the custom logic—including any additional hashing from inline `redeemScript` growth in the `P2SH32` lock, segment `[0]` (if kept), and `OP_CHECKSIGVERIFY`'s `scriptCode` preimage (up to 3 iterations per 64 bytes of $B_{\text{code}}$). Set the reduced filler length $F$ (in bytes) in `<0> <F> OP_NUM2BIN OP_EQUALVERIFY` to:
 
 $$
 F = \max\!\big(0,\; 1024 - B_{\text{code}} - B_{\text{args}} + 2 H_{\text{extra}}\big)
@@ -223,7 +225,7 @@ $$
 B_{\text{code}} + B_{\text{args}} + F \le 1{,}279 \text{ bytes}
 $$
 
-*(Note: custom contracts must also respect `opCost`, which averages ~91.7% of budget in the standalone template and scales by `800` per byte of `L`; if added logic executes heavy loops or large stack copies costing $C_{\text{extra}}$ `opCost`, ensure $F \ge \max(0,\; 1024 - B_{\text{code}} - B_{\text{args}} + \lceil C_{\text{extra}} / 800 \rceil)$ as well. When $F = 0$, omitting `[1]`'s 6-byte check and the 3-byte filler push header recovers 9 bytes to `1,288` bytes; omitting `[0]`'s 12-byte self-pinning preamble in custom non-template contracts recovers a further 12 bytes and 12 `hashDigestIterations`, raising total inline headroom to `1,300` bytes. If custom logic pushes $F$ against the ceiling, signers can recover 200–300 iterations and ~150k–210k `opCost` by grinding `opt_rand` across a few dozen candidate signatures.)*
+*(Note: custom contracts must also respect `opCost`, which averages ~92.3% of standard budget in the standalone template and scales by `800` per byte of `L`; if added logic executes heavy loops or large stack copies costing $C_{\text{extra}}$ `opCost`, ensure $F \ge \max(0,\; 1024 - B_{\text{code}} - B_{\text{args}} + \lceil C_{\text{extra}} / 800 \rceil)$ as well. When $F = 0$, omitting `[1]`'s 6-byte check and the 3-byte filler push header recovers 9 bytes to `1,288` bytes; omitting `[0]`'s 12-byte self-pinning preamble in custom non-template contracts recovers a further 12 bytes and 12 `hashDigestIterations`, raising total inline headroom to `1,300` bytes. If custom logic pushes $F$ against the ceiling, signers can recover 200–300 iterations and ~162k–243k standard `opCost` by grinding `opt_rand` across a few dozen candidate signatures.)*
 
 ### Pattern 1: Prepending Constraints and Sighash Gating via `OP_PICK`
 
@@ -232,9 +234,10 @@ Place timelocks, CashTokens introspection checks, or sighash-flag policies betwe
 Enforcing a specific sighash flag (such as `SIGHASH_ALL | SIGHASH_FORKID | SIGHASH_UTXOS`, `0x61`) requires **zero edits to `verifier_body`**. After `[1]` verifies and pops `filler` (and before `[2]` pushes `pk_hash`), the stack is `[compound_sig, compound_pk, mid]`, so `compound_sig` sits at depth `2` and a 9-byte prefix pins its trailing `ht` byte cleanly:
 
 ```text
-// [1] Reduced non-malleable filler check: F = 1024 - len(pre_guards)
+// [1] Reduced non-malleable filler check (21B guards below + ~17k opCost -> keep F = 1024,
+//     or reduce by B_code - ceil(C_extra / 800) when guards are cheap)
 // Unlocking stack on entry: [compound_sig, compound_pk, mid, filler(F zero bytes)]
-<0> <960> OP_NUM2BIN OP_EQUALVERIFY
+<0> <1024> OP_NUM2BIN OP_EQUALVERIFY
 
 // Enforce SIGHASH_ALL|FORKID|UTXOS (0x61) WITHOUT editing verifier_body (9 bytes):
 // Stack: [compound_sig, compound_pk, mid]
@@ -251,7 +254,7 @@ OP_SIZE OP_1SUB OP_SPLIT OP_NIP   // Extract final byte (ht); fails if empty
 verifier_body
 ```
 
-Because Section 1 of `verifier_body` subsequently enforces exact lengths (`1 + 64 + 7856 + 1 = 7922`), the final byte extracted by `OP_SIZE OP_1SUB OP_SPLIT OP_NIP` is guaranteed to be the exact `ht` byte passed to `OP_CHECKSIGVERIFY`. Overhead is 9 bytes, ~16,500 `opCost` (~0.2% of budget), and 0 `hashDigestIterations`.
+Because Section 1 of `verifier_body` subsequently enforces exact lengths (`1 + 64 + 7856 + 1 = 7922`), the final byte extracted by `OP_SIZE OP_1SUB OP_SPLIT OP_NIP` is guaranteed to be the exact `ht` byte passed to `OP_CHECKSIGVERIFY`. Overhead is 9 bytes, `16,653` `opCost` (~0.21% of budget, offset by ~21 bytes of `L`), and 0 `hashDigestIterations`.
 
 ### Pattern 2: Appending Post-Verifier Logic
 
@@ -385,7 +388,7 @@ Modeling SHA-256 as a quantum random oracle:
 
 1. **Mod-$n$ wraparound is negligible.** Congruence modulo $n$ occurs either via exact 256-bit hash equality (probability $2^{-256}$ per trial) or via two distinct digests differing by $\pm n$. Since $2^{256} - n \approx 2^{128.35}$, a random 256-bit digest falls in $[n, 2^{256})$ with probability $\approx 2^{-127.65}$, adding only $\approx 2 \cdot 2^{-127.65} \cdot 2^{-256} \approx 2^{-382.65}$ per trial—negligible relative to $2^{-256}$.
 2. **No birthday shortcut.** Because the *same* $r$ must appear as the prefix of both $\text{SHA256}(r \parallel P \parallel m_1)$ and $\text{SHA256}(r \parallel P \parallel M)$, an adversary cannot build independent tables over distinct $r_a \neq r_b$ and collide them. For every candidate $(r, m_1)$ with $m_1 \neq M$, the target $e_2(r) = \text{SHA256}(r \parallel P \parallel M) \bmod n$ is fixed by $r$, reducing the search to an unstructured predicate with per-query hit rate $\approx 2^{-256}$.
-3. **Single- and multi-target query bounds.** For a single observed SLH-DSA signature on $M$, breaking binding requires $\Omega(2^{256})$ classical queries or $\Omega(2^{128})$ quantum queries (Grover bound). Across $q$ observed SLH-DSA signatures on distinct messages $M_1, \dots, M_q$ under the same key, the multi-target second-preimage bound is $\Omega(2^{256}/q)$ classical queries and $\Omega(2^{128}/\sqrt{q})$ quantum queries—retaining NIST Level 1 ($\ge 128$-bit post-quantum) security for realistic $q$.
+3. **Single- and multi-target query bounds.** For a single observed SLH-DSA signature on $M$, breaking binding requires $\Omega(2^{256})$ classical queries or $\Omega(2^{128})$ quantum queries (Grover bound). Across $q$ observed SLH-DSA signatures on distinct messages $M_1, \dots, M_q$ under the same key, the multi-target second-preimage bound is $\Omega(2^{256}/q)$ classical queries and $\Omega(2^{128}/\sqrt{q})$ quantum queries—remaining far above NIST Level 1 security (e.g., $\ge 118$-bit quantum query complexity even at $q = 2^{20}$ reused signatures, versus $\approx 2^{64}$ Grover queries for AES-128).
 
 ### Theorem 2 (Hybrid Unforgeability)
 

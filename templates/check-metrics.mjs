@@ -1,9 +1,14 @@
 // check-metrics.mjs
 // Prerequisites: npm i @bitauth/libauth@next
 // Usage:
-// node check-metrics.mjs ./hybrid-schnorr-slhdsa-128s-debug.mainnet-d6566a2f474e904833aac4991c4c8423701a32aeb65dc8c022eb17e102ede341.json
+//   node check-metrics.mjs ./hybrid-schnorr-slhdsa-128s.template.json
+//   node check-metrics.mjs ./hybrid-schnorr-slhdsa-128s-debug.mainnet-d6566a2f474e904833aac4991c4c8423701a32aeb65dc8c022eb17e102ede341.json
 import { readFileSync } from 'node:fs';
 import * as libauth from '@bitauth/libauth';
+
+const CANONICAL_VERIFIER_BODY_LEN = 639;
+const CANONICAL_VERIFIER_BODY_SHA256 =
+  '0x9103374c1b889957e6cec8496562b7d17e7db3ca14f085fedafbe2ee017afb1a';
 
 const vmFactory = libauth.createVirtualMachineBch2026;
 
@@ -44,6 +49,26 @@ if (!bodyRes.success) throw new Error('Failed to compile verifier_body');
 const verifierBodyBytes = raw.scripts?.verifier_body
   ? bodyRes.bytecode
   : bodyRes.bytecode.slice(51);
+const verifierBodyLen = verifierBodyBytes.length;
+const verifierBodySha256 =
+  '0x' + libauth.binToHex(libauth.sha256.hash(verifierBodyBytes));
+const verifierBodyCanonical =
+  verifierBodyLen === CANONICAL_VERIFIER_BODY_LEN &&
+  verifierBodySha256 === CANONICAL_VERIFIER_BODY_SHA256;
+
+const scenario = raw.scenarios?.debug_tx_input_0;
+const hasScenario = Boolean(scenario?.transaction || scenario?.sourceOutputs);
+
+if (!hasScenario) {
+  console.log({
+    verifierBodyLen,
+    verifierBodySha256,
+    verifierBodyCanonical,
+    note: 'Stub scenario (blank template); skipped VM execution',
+  });
+  if (!verifierBodyCanonical) process.exitCode = 1;
+  process.exit();
+}
 
 const generated = compiler.generateScenario({
   unlockingScriptId: 'input_0',
@@ -61,15 +86,19 @@ const L =
 
 console.log({
   verified,
-  verifierBodyLen: verifierBodyBytes.length,
-  verifierBodySha256:
-    '0x' + libauth.binToHex(libauth.sha256.hash(verifierBodyBytes)),
+  verifierBodyLen,
+  verifierBodySha256,
+  verifierBodyCanonical,
   unlockingBytecodeLen: L,
-  operationCost: final.metrics?.operationCost ?? final.operationCost,
+  operationCost: final?.metrics?.operationCost ?? final?.operationCost,
   operationCostLimit: (L + 41) * 800,
   hashDigestIterations:
-    final.metrics?.hashDigestIterations ?? final.hashDigestIterations,
+    final?.metrics?.hashDigestIterations ?? final?.hashDigestIterations,
   hashDigestIterationsLimit: Math.floor((L + 41) / 2),
-  sigChecks: final.signedMessages?.length,
+  sigChecks: final?.signedMessages?.length,
   sigChecksLimit: Math.floor((L + 41) / 43),
 });
+
+if (verified !== true || !verifierBodyCanonical) {
+  process.exitCode = 1;
+}
