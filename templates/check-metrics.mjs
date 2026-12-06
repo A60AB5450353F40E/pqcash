@@ -43,7 +43,11 @@ const compiler = libauth.walletTemplateToCompilerBCH(augmented);
 const bodyRes = raw.scripts?.verifier_body
   ? compiler.generateBytecode({ scriptId: 'verifier_body', data: {} })
   : compiler.generateBytecode({ scriptId: '_redeem_raw', data: {} });
-if (!bodyRes.success) throw new Error('Failed to compile verifier_body');
+if (!bodyRes.success) {
+  throw new Error(
+    `Failed to compile verifier_body: ${JSON.stringify(bodyRes.errors)}`,
+  );
+}
 
 // For inlined debug templates, strip [0] (12B) + [1] (6B) + [2] (33B) = 51B
 const verifierBodyBytes = raw.scripts?.verifier_body
@@ -80,7 +84,10 @@ if (typeof generated === 'string') throw new Error(generated);
 const vm = await vmFactory();
 const program = generated.scenario.program;
 const verified = vm.verify(program);
-const final = vm.debug(program).at(-1);
+const final =
+  typeof vm.evaluate === 'function'
+    ? vm.evaluate(program)
+    : vm.debug(program).at(-1);
 const L =
   program.transaction.inputs[program.inputIndex].unlockingBytecode.length;
 
