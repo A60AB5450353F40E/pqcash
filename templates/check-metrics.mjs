@@ -6,6 +6,8 @@
 import { readFileSync } from 'node:fs';
 import * as libauth from '@bitauth/libauth';
 
+// Canonical [0] (12B P2SH32 self-pinning) || [1] (6B 1,024-byte zero filler check)
+const CANONICAL_PREAMBLE_HEX = '02aa20c1aa01877e7ec0c788000200048088';
 const CANONICAL_VERIFIER_BODY_LEN = 639;
 const CANONICAL_VERIFIER_BODY_SHA256 =
   '0x9103374c1b889957e6cec8496562b7d17e7db3ca14f085fedafbe2ee017afb1a';
@@ -28,31 +30,53 @@ if (!file) {
 }
 
 const raw = JSON.parse(readFileSync(file, 'utf8'));
-const augmented = raw.scripts?.verifier_body
-  ? raw
-  : {
-      ...raw,
-      scripts: {
-        ...raw.scripts,
-        _redeem_raw: { script: raw.scripts.prevout_0.script },
-      },
-    };
+if (!raw.scripts?.prevout_0?.script) {
+  throw new Error('Template is missing scripts.prevout_0.script');
+}
+
+const augmented = {
+  ...raw,
+  scripts: {
+    ...raw.scripts,
+    _redeem_raw: { script: raw.scripts.prevout_0.script },
+  },
+};
 
 const compiler = libauth.walletTemplateToCompilerBCH(augmented);
 
-const bodyRes = raw.scripts?.verifier_body
-  ? compiler.generateBytecode({ scriptId: 'verifier_body', data: {} })
-  : compiler.generateBytecode({ scriptId: '_redeem_raw', data: {} });
-if (!bodyRes.success) {
+const redeemRes = compiler.generateBytecode({
+  scriptId: '_redeem_raw',
+  data: {},
+});
+if (!redeemRes.success) {
   throw new Error(
-    `Failed to compile verifier_body: ${JSON.stringify(bodyRes.errors)}`,
+    `Failed to compile prevout_0: ${JSON.stringify(redeemRes.errors)}`,
   );
 }
 
-// For inlined debug templates, strip [0] (12B) + [1] (6B) + [2] (33B) = 51B
-const verifierBodyBytes = raw.scripts?.verifier_body
-  ? bodyRes.bytecode
-  : bodyRes.bytecode.slice(51);
+const preambleHex = libauth.binToHex(redeemRes.bytecode.slice(0, 18));
+const hasSeparateBody = Boolean(raw.scripts?.verifier_body);
+const preambleCanonical =
+  preambleHex === CANONICAL_PREAMBLE_HEX &&
+  (hasSeparateBody || redeemRes.bytecode[18] === 0x20);
+
+let verifierBodyBytes;
+if (hasSeparateBody) {
+  const bodyRes = compiler.generateBytecode({
+    scriptId: 'verifier_body',
+    data: {},
+  });
+  if (!bodyRes.success) {
+    throw new Error(
+      `Failed to compile verifier_body: ${JSON.stringify(bodyRes.errors)}`,
+    );
+  }
+  verifierBodyBytes = bodyRes.bytecode;
+} else {
+  // For inlined debug templates, strip [0] (12B) + [1] (6B) + [2] (33B) = 51B
+  verifierBodyBytes = redeemRes.bytecode.slice(51);
+}
+
 const verifierBodyLen = verifierBodyBytes.length;
 const verifierBodySha256 =
   '0x' + libauth.binToHex(libauth.sha256.hash(verifierBodyBytes));
@@ -65,12 +89,13 @@ const hasScenario = Boolean(scenario?.transaction || scenario?.sourceOutputs);
 
 if (!hasScenario) {
   console.log({
+    preambleCanonical,
     verifierBodyLen,
     verifierBodySha256,
     verifierBodyCanonical,
     note: 'Stub scenario (blank template); skipped VM execution',
   });
-  if (!verifierBodyCanonical) process.exitCode = 1;
+  if (!preambleCanonical || !verifierBodyCanonical) process.exitCode = 1;
   process.exit();
 }
 
@@ -81,6 +106,7 @@ const generated = compiler.generateScenario({
 });
 if (typeof generated === 'string') throw new Error(generated);
 
+// createVirtualMachineBch2026() defaults to standard relay rules (BCH_2026_05)
 const vm = await vmFactory();
 const program = generated.scenario.program;
 const verified = vm.verify(program);
@@ -93,6 +119,7 @@ const L =
 
 console.log({
   verified,
+  preambleCanonical,
   verifierBodyLen,
   verifierBodySha256,
   verifierBodyCanonical,
@@ -106,6 +133,6 @@ console.log({
   sigChecksLimit: Math.floor((L + 41) / 43),
 });
 
-if (verified !== true || !verifierBodyCanonical) {
+if (verified !== true || !preambleCanonical || !verifierBodyCanonical) {
   process.exitCode = 1;
 }

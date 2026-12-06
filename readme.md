@@ -25,7 +25,7 @@ This construction evolved in five stages:
 
 ## Comparison With Native Opcode Overloading (CHIP-2026-06)
 
-This script and CHIP-2026-06 v0.2[\[2\]](https://gitlab.com/mainnet-pat/chip-2026-06-generic-sigs) are complementary rather than competing: both verify the exact same `secp256k1 + FIPS 205 Pure SLH-DSA-SHA2-128s` compound wire format (`0x08` dispatch byte, `0x40`-framed 64-byte Schnorr leg, 7,856-byte SLH-DSA leg, single trailing sighash byte). Neither locks users into a single commitment width: CHIP-2026-06 supports `P2PKH20`, `P2PKH32`, `P2SH20`, and `P2SH32`, while this script defaults to `P2SH32` (128-bit PQ pre-spend security) and can also be wrapped in `P2SH20` (~80-bit Grover preimage resistance) if compact legacy addresses are preferred (replacing segment `[0]` with `<0xa914> OP_ACTIVEBYTECODE OP_HASH160 <0x87> OP_CAT OP_CAT` or omitting `[0]` if no DSProof support is needed).
+This script and CHIP-2026-06 v0.2[\[2\]](https://gitlab.com/mainnet-pat/chip-2026-06-generic-sigs) are complementary rather than competing: both verify the exact same `secp256k1 + FIPS 205 Pure SLH-DSA-SHA2-128s` compound wire format (`0x08` dispatch byte, `0x40`-framed 64-byte Schnorr leg, 7,856-byte SLH-DSA leg, single trailing sighash byte). Neither locks users into a single commitment width: CHIP-2026-06 supports `P2PKH20`, `P2PKH32`, `P2SH20`, and `P2SH32`, while this script defaults to `P2SH32` (128-bit PQ pre-spend security) and can also be wrapped in `P2SH20` (~80-bit Grover preimage resistance) if compact legacy addresses are preferred (replacing segment `[0]` with `<0xa914> OP_ACTIVEBYTECODE OP_HASH160 <0x87> OP_CAT OP_CAT OP_INPUTINDEX OP_UTXOBYTECODE OP_EQUALVERIFY` or omitting `[0]` if no DSProof support is needed).
 
 | Property | This Script (BCH_2026_05) | CHIP-2026-06 v0.2 (Native Overload) |
 | --- | --- | --- |
@@ -102,7 +102,7 @@ In Bitcoin Cash's sighash algorithm, `OP_CHECKSIG` commits to `scriptCode` (the 
 
 Placing `[0]` as the **very first instruction** of `prevout_0` closes this ambiguity completely:
 
-1. Because no `OP_CODESEPARATOR` precedes `[0]`, `OP_ACTIVEBYTECODE` returns the exact full `redeemScript` that `OP_CHECKSIGVERIFY` signs as `scriptCode`.
+1. Because no `OP_CODESEPARATOR` precedes `[0]` and none appears before `OP_CHECKSIGVERIFY` in `[3]`, `OP_ACTIVEBYTECODE` returns the exact full `redeemScript` that `OP_CHECKSIGVERIFY` signs as `scriptCode`.
 2. Constructing `0xaa20 || HASH256(redeemScript) || 0x87` and asserting equality with `OP_INPUTINDEX OP_UTXOBYTECODE` proves that the spent UTXO's locking bytecode is unambiguously that exact `P2SH32` lock. (Because `OP_UTXOBYTECODE` excludes any CashTokens prefix, `[0]` works identically on token-bearing UTXOs.)
 3. Because segments `[0]`, `[1]`, and `[3]` are fixed byte sequences (matchable by prefix and constant `SHA256(verifier_body)`), a node extending DSProof policy to this canonical template can recognize a single-signer hybrid `P2SH32` spend immediately and validate conflicting signatures by induction from `redeemScript`—even when `SIGHASH_UTXOS` is not set.
 
@@ -235,7 +235,7 @@ Enforcing a specific sighash flag (such as `SIGHASH_ALL | SIGHASH_FORKID | SIGHA
 
 ```text
 // [1] Reduced non-malleable filler check (21B guards below + ~17k opCost -> keep F = 1024,
-//     or reduce by B_code - ceil(C_extra / 800) when guards are cheap)
+//     or reduce by B_code - ceil(C_extra / 798) when guards are cheap)
 // Unlocking stack on entry: [compound_sig, compound_pk, mid, filler(F zero bytes)]
 <0> <1024> OP_NUM2BIN OP_EQUALVERIFY
 
@@ -254,7 +254,7 @@ OP_SIZE OP_1SUB OP_SPLIT OP_NIP   // Extract final byte (ht); fails if empty
 verifier_body
 ```
 
-Because Section 1 of `verifier_body` subsequently enforces exact lengths (`1 + 64 + 7856 + 1 = 7922`), the final byte extracted by `OP_SIZE OP_1SUB OP_SPLIT OP_NIP` is guaranteed to be the exact `ht` byte passed to `OP_CHECKSIGVERIFY`. Overhead is 9 bytes, `16,653` `opCost` (~0.21% of budget, offset by ~21 bytes of `L`), and 0 `hashDigestIterations`.
+Because Section 1 of `verifier_body` subsequently enforces exact lengths (`1 + 64 + 7856 + 1 = 7922`), the final byte extracted by `OP_SIZE OP_1SUB OP_SPLIT OP_NIP` is guaranteed to be the exact `ht` byte passed to `OP_CHECKSIGVERIFY`. Overhead is 9 bytes, `16,653` `opCost` (~0.21% of budget, offset by ~21 bytes of `L`), and 0 direct `hashDigestIterations` (plus 2–3 indirect iterations when keeping `[0]`, since `redeemScript` crosses the 696-byte SHA-256 block boundary).
 
 ### Pattern 2: Appending Post-Verifier Logic
 
@@ -387,7 +387,7 @@ where $e_1 = \text{SHA256}(r \parallel P \parallel m_1) \bmod n,\; e_2 = \text{S
 Modeling SHA-256 as a quantum random oracle:
 
 1. **Mod-n wraparound is negligible.** Congruence modulo n occurs either via exact 256-bit hash equality (probability 2⁻²⁵⁶ per trial) or via two distinct digests differing by ±n. Since $2^{256} - n \approx 2^{128.35}$, a random 256-bit digest falls in [n, 2²⁵⁶) with probability ≈ $2^{-127.65}$, adding only ≈ $2 \cdot 2^{-127.65} \cdot 2^{-256} \approx 2^{-382.65}$ per trial—negligible relative to 2⁻²⁵⁶.
-2. **No birthday shortcut.** Because the *same* r must appear as the prefix of both `SHA256(r || P || m_1)` and `SHA256(r || P || M)`, an adversary cannot build independent tables over distinct `r_a ≠ r_b` and collide them. For every candidate (r, m₁) with m₁ ≠ M, the target $e_2(r) = \text{SHA256}(r \parallel P \parallel M) \bmod n$ is fixed by r, reducing the search to an unstructured predicate with per-query hit rate ≈ 2⁻²⁵⁶.
+2. **No birthday shortcut.** Because the *same* r must appear as the prefix of both `SHA256(r || P || m_1)` and `SHA256(r || P || M)`, an adversary cannot build independent tables over distinct `r_a ≠ r_b` and collide them. Evaluating T distinct values of r with q target challenges and K candidate challenges per r costs `Q = T(q + K)` queries while testing at most $TqK = Q \cdot \frac{qK}{q + K} \le Qq$ same-r pairs (strictly linear in Q, with no Q² birthday gain); for each fixed r, `r || P[0..31]` fills SHA-256 block 1, allowing midstate reuse for at most a 2x constant-factor speedup per candidate m₁, which does not affect the asymptotic bounds.
 3. **Single- and multi-target query bounds.** For a single observed SLH-DSA signature on M, breaking binding requires $\Omega(2^{256})$ classical queries or $\Omega(2^{128})$ quantum queries (Grover bound). Across q observed SLH-DSA signatures on distinct messages M₁, …, M_q under the same key, the multi-target second-preimage bound is $\Omega(2^{256}/q)$ classical queries and $\Omega(2^{128}/\sqrt{q})$ quantum queries—remaining far above NIST Level 1 security (e.g., ≥ 118-bit quantum query complexity even at q = 2²⁰ reused signatures, versus ≈ 2⁶⁴ Grover queries for AES-128).
 
 ### Theorem 2 (Hybrid Unforgeability)
