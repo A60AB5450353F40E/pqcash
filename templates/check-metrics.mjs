@@ -54,10 +54,13 @@ if (!redeemRes.success) {
   );
 }
 
+const scenario = raw.scenarios?.debug_tx_input_0;
+const hasScenario = Boolean(scenario?.transaction || scenario?.sourceOutputs);
+
 const preambleHex = libauth.binToHex(redeemRes.bytecode.slice(0, 18));
 const hasSeparateBody = Boolean(raw.scripts?.verifier_body);
 const pkPushOp = redeemRes.bytecode[18];
-const isBlankPlaceholder = hasSeparateBody && pkPushOp === 0x00;
+const isBlankPlaceholder = !hasScenario && hasSeparateBody && pkPushOp === 0x00;
 const bodyOffset = isBlankPlaceholder ? 19 : 51;
 const redeemBodyBytes = redeemRes.bytecode.slice(bodyOffset);
 
@@ -92,13 +95,29 @@ const prevoutCanonical =
   (isBlankPlaceholder || pkPushOp === 0x20) &&
   redeemBodyMatches;
 
-const scenario = raw.scenarios?.debug_tx_input_0;
-const hasScenario = Boolean(scenario?.transaction || scenario?.sourceOutputs);
+const compiledLen = (scriptId) => {
+  if (!raw.scripts?.[scriptId]) return undefined;
+  const res = compiler.generateBytecode({ scriptId, data: {} });
+  if (!res.success) {
+    throw new Error(
+      `Failed to compile ${scriptId}: ${JSON.stringify(res.errors)}`,
+    );
+  }
+  return res.bytecode.length;
+};
+const helperLengths = {
+  ...(raw.scripts?.fn_merkle ? { fnMerkleLen: compiledLen('fn_merkle') } : {}),
+  ...(raw.scripts?.fn_wots_pk
+    ? { fnWotsPkLen: compiledLen('fn_wots_pk') }
+    : {}),
+};
 
 if (!hasScenario) {
   console.log({
     prevoutCanonical,
+    prevoutLen: redeemRes.bytecode.length,
     verifierBodyLen,
+    ...helperLengths,
     verifierBodySha256,
     verifierBodyCanonical,
     note: 'Stub scenario (blank template); skipped VM execution',
@@ -128,7 +147,9 @@ const L =
 console.log({
   verified,
   prevoutCanonical,
+  prevoutLen: redeemRes.bytecode.length,
   verifierBodyLen,
+  ...helperLengths,
   verifierBodySha256,
   verifierBodyCanonical,
   unlockingBytecodeLen: L,
