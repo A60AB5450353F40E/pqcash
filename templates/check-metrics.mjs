@@ -39,10 +39,13 @@ const pkPushOp = redeem[18];
 const body = redeem.slice(!hasScenario && pkPushOp === 0x00 ? 19 : 51);
 const verifierBodySha256 = '0x' + libauth.binToHex(libauth.sha256.hash(body));
 
+const validPkPush = hasScenario
+  ? pkPushOp === 0x20
+  : pkPushOp === 0x00 || pkPushOp === 0x20;
 const canonical =
   raw.scripts.prevout_0.lockingType === 'p2sh32' &&
   libauth.binToHex(redeem.slice(0, 18)) === CANONICAL_PREAMBLE_HEX &&
-  pkPushOp === (hasScenario ? 0x20 : 0x00) &&
+  validPkPush &&
   body.length === 639 &&
   verifierBodySha256 === CANONICAL_BODY_SHA256;
 
@@ -60,7 +63,10 @@ const base = {
 if (!hasScenario) {
   console.log({
     ...base,
-    note: 'Blank template (658B stub; 690B with 32B pk_hash)',
+    note:
+      pkPushOp === 0x00
+        ? 'Blank template (658B stub; 690B with 32B pk_hash)'
+        : 'Populated template (no scenario)',
   });
   if (!canonical) process.exitCode = 1;
 } else {
