@@ -56,9 +56,10 @@ if (!redeemRes.success) {
 
 const preambleHex = libauth.binToHex(redeemRes.bytecode.slice(0, 18));
 const hasSeparateBody = Boolean(raw.scripts?.verifier_body);
-const preambleCanonical =
-  preambleHex === CANONICAL_PREAMBLE_HEX &&
-  (hasSeparateBody || redeemRes.bytecode[18] === 0x20);
+const pkPushOp = redeemRes.bytecode[18];
+const isBlankPlaceholder = hasSeparateBody && pkPushOp === 0x00;
+const bodyOffset = isBlankPlaceholder ? 19 : 51;
+const redeemBodyBytes = redeemRes.bytecode.slice(bodyOffset);
 
 let verifierBodyBytes;
 if (hasSeparateBody) {
@@ -73,8 +74,7 @@ if (hasSeparateBody) {
   }
   verifierBodyBytes = bodyRes.bytecode;
 } else {
-  // For inlined debug templates, strip [0] (12B) + [1] (6B) + [2] (33B) = 51B
-  verifierBodyBytes = redeemRes.bytecode.slice(51);
+  verifierBodyBytes = redeemBodyBytes;
 }
 
 const verifierBodyLen = verifierBodyBytes.length;
@@ -83,19 +83,27 @@ const verifierBodySha256 =
 const verifierBodyCanonical =
   verifierBodyLen === CANONICAL_VERIFIER_BODY_LEN &&
   verifierBodySha256 === CANONICAL_VERIFIER_BODY_SHA256;
+const redeemBodyMatches =
+  redeemBodyBytes.length === verifierBodyLen &&
+  '0x' + libauth.binToHex(libauth.sha256.hash(redeemBodyBytes)) ===
+    verifierBodySha256;
+const prevoutCanonical =
+  preambleHex === CANONICAL_PREAMBLE_HEX &&
+  (isBlankPlaceholder || pkPushOp === 0x20) &&
+  redeemBodyMatches;
 
 const scenario = raw.scenarios?.debug_tx_input_0;
 const hasScenario = Boolean(scenario?.transaction || scenario?.sourceOutputs);
 
 if (!hasScenario) {
   console.log({
-    preambleCanonical,
+    prevoutCanonical,
     verifierBodyLen,
     verifierBodySha256,
     verifierBodyCanonical,
     note: 'Stub scenario (blank template); skipped VM execution',
   });
-  if (!preambleCanonical || !verifierBodyCanonical) process.exitCode = 1;
+  if (!prevoutCanonical || !verifierBodyCanonical) process.exitCode = 1;
   process.exit();
 }
 
@@ -119,7 +127,7 @@ const L =
 
 console.log({
   verified,
-  preambleCanonical,
+  prevoutCanonical,
   verifierBodyLen,
   verifierBodySha256,
   verifierBodyCanonical,
@@ -133,6 +141,6 @@ console.log({
   sigChecksLimit: Math.floor((L + 41) / 43),
 });
 
-if (verified !== true || !preambleCanonical || !verifierBodyCanonical) {
+if (verified !== true || !prevoutCanonical || !verifierBodyCanonical) {
   process.exitCode = 1;
 }
