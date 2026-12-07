@@ -1,7 +1,7 @@
 **Hybrid Post-Quantum Signatures in Bitcoin Cash Script (Schnorr-secp256k1 + SLH-DSA-SHA2-128s)**
 
     Author: bitcoincashautist, mainnet_pat
-    Last Edit Date: 2026-12-06 (revision 1.1)
+    Last Edit Date: 2026-12-07 (revision 1.2)
 
 **Abstract.** Post-quantum (PQ) signature proposals for Bitcoin-derived networks generally assume that native opcode support via consensus hard fork is a prerequisite, because stateless hash-based schemes require thousands of hash evaluations per spend. While consensus proposals such as CHIP-2026-06 offer the cleanest long-term path for native verification and Double-Spend Proof (DSP) coverage, Bitcoin Cash's May 2025 and May 2026 virtual machine upgrades make a complete FIPS 205 Pure SLH-DSA-SHA2-128s verifier executable in pure BCH Script today, with no consensus change.
 
@@ -282,7 +282,7 @@ OP_EQUALVERIFY
 Key properties of MAST-style lazy loading:
 
 - **Minimal footprint on non-PQ branches:** Inactive branches carry only the ~83-byte stub (`SHA256(verifier_body)` + filler check + `pk_hash` + `OP_DEFINE`/`OP_INVOKE`) instead of embedding `verifier_body`.
-- **Zero function-ID collisions:** Defining `verifier_body` at `0x5051` never collides with its internal `0x505100..0x505111` namespace or with the outer contract's `0..N` functions. Because `OP_DEFINE` mutates the input's shared function table and redefining an ID errors, `0x505100..0x505111` remain defined after return (counting toward the 1,000-slot `MAX_MEMORY_SLOTS` limit) and `0x5051` is invoked at most once per input evaluation.
+- **Zero function-ID collisions:** Defining `verifier_body` at `0x5051` never collides with its internal `0x505100..0x505111` namespace or with the outer contract's `0..N` functions. Because `OP_DEFINE` mutates the input's shared function table and redefining an ID errors, `0x505100..0x505111` remain defined after return (counting toward the 1,000-slot `MAX_MEMORY_SLOTS` limit) and `verifier_body` executes at most once per input evaluation. Under `BCH_2026_05` limits a single 10,000-byte input cannot fit two hybrid signatures anyway (multi-sig composes across sibling inputs, each resetting the table); if a future upgrade raises input and VM limits, verifying multiple signatures in one input would require either splitting table setup and verification into separately pinned modules or a consensus change making `OP_DEFINE` a no-op when redefining identical bytecode at the same ID.
 - **Unified non-malleable padding:** Pushing `filler` separately and asserting `<0> <F> OP_NUM2BIN OP_EQUALVERIFY` uses the exact same mechanism as segment `[1]` of the standalone template—keeping the filler absent from non-PQ spends, non-malleable on PQ spends, counted toward `unlockingBytecode` when the PQ branch runs, costing 0 extra `hashDigestIterations`, and preserving the single universal `SHA256(verifier_body)` regardless of `F`. (Under CHIP-2025-05, `OP_INVOKE` sets active bytecode to `verifier_body`, so `OP_CHECKSIGVERIFY` signs `scriptCode = verifier_body` (639B) rather than the outer `redeemScript`. Relative to inline embedding, hashing `verifier_body` via `OP_SHA256` adds 11 `hashDigestIterations`, roughly offset by saving ~9 iterations in the `P2SH32` lock plus $\lfloor B_{\text{outer}} / 64 \rfloor$ iterations in `OP_CHECKSIGVERIFY`; size `F` via the Filler-Replacement Rule to account for the outer `redeemScript` and extra PQ-branch arguments. Note also that if an outer contract invokes `0x5051` from multiple distinct branches of the same UTXO under the same `pk_hash`, those branches should be separated by transaction-level constraints or distinct `pk_hash` values because `scriptCode` is identical across calls.)
 
 ## Role in Post-Quantum Migration (CHIP-2026-12)
@@ -411,6 +411,9 @@ Spending a `P2SH32` output locked to this verifier on an unauthorized transactio
 - **Sighash discipline.** Because the unmodified template accepts all valid BCH sighash flags, wallets must enforce their own signing policy (normally `SIGHASH_ALL | SIGHASH_FORKID | SIGHASH_UTXOS`, `0x61`), and covenants requiring a pinned flag should prepend the 9-byte `OP_PICK` guard from Pattern 1.
 
 ## Revisions
+
+**Revision 1.2**
+- Clarified single-execution-per-input behavior of `verifier_body` under `OP_DEFINE` (multi-sig via sibling inputs today; split modules or idempotent `OP_DEFINE` if future upgrades raise input/VM limits).
 
 **Revision 1.1**
 - Docs and tooling polish only (no bytecode or canonical `SHA256` changes).
