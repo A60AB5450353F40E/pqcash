@@ -1,15 +1,20 @@
-// check-metrics.mjs — Internal helper for verifying this repo's templates.
+// check-metrics.mjs — Internal helper for verifying this repo's v2 templates.
 // Prerequisites: npm i @bitauth/libauth@next
 // Usage:
 //   node check-metrics.mjs ./hybrid-schnorr-slhdsa-128s.template.json
-//   node check-metrics.mjs ./hybrid-schnorr-slhdsa-128s-debug.mainnet-d6566a2f474e904833aac4991c4c8423701a32aeb65dc8c022eb17e102ede341.json
+//   node check-metrics.mjs ./hybrid-schnorr-slhdsa-128s.mainnet-db797e723472476bbc642efdba088bb3d2039f4f84f9aba79d67e363f2474da9.json
 import { readFileSync } from 'node:fs';
 import * as libauth from '@bitauth/libauth';
 
 // Canonical [0] (12B P2SH32 self-pinning) || [1] (6B 1,024-byte zero filler check)
 const CANONICAL_PREAMBLE_HEX = '02aa20c1aa01877e7ec0c788000200048088';
+const CANONICAL_PREFIX_LEN = 61;
+const CANONICAL_SLHDSA_LEN = 615;
+const CANONICAL_BODY_LEN = CANONICAL_PREFIX_LEN + CANONICAL_SLHDSA_LEN; // 676
+const CANONICAL_SLHDSA_SHA256 =
+  '0xbc31404b310b63c943049575a2aad7d1f9ef6244f2c6043f11f6be3a486db9a7';
 const CANONICAL_BODY_SHA256 =
-  '0x9103374c1b889957e6cec8496562b7d17e7db3ca14f085fedafbe2ee017afb1a';
+  '0xf6cf22943958412df93e81d9b1b30fa3589830dd71cbbad912c6f257894ac8e0';
 
 const file = process.argv[2];
 if (!file) {
@@ -32,31 +37,58 @@ const compile = (scriptId) => {
   return res.bytecode;
 };
 
+const sha256Hex = (bytes) => '0x' + libauth.binToHex(libauth.sha256.hash(bytes));
+
 const redeem = compile('_redeem');
 const scenario = raw.scenarios?.debug_tx_input_0;
 const hasScenario = Boolean(scenario?.transaction || scenario?.sourceOutputs);
+
+// Segment [2]: <compound_pk> (0x00 stub or 0x42 + 66B) followed by <1> (0x51)
 const pkPushOp = redeem[18];
-const body = redeem.slice(!hasScenario && pkPushOp === 0x00 ? 19 : 51);
-const verifierBodySha256 = '0x' + libauth.binToHex(libauth.sha256.hash(body));
+const initOpIdx = !hasScenario && pkPushOp === 0x00 ? 19 : 85;
+const initOp = redeem[initOpIdx];
+const body = redeem.slice(initOpIdx + 1);
+const verifierBodySha256 = sha256Hex(body);
+const slhdsaSlice = body.slice(CANONICAL_PREFIX_LEN);
+const slhdsaBodySha256 = sha256Hex(slhdsaSlice);
+
+const hybridPrefix = raw.scripts?.hybrid_prefix
+  ? compile('hybrid_prefix')
+  : null;
+const slhdsaBody = raw.scripts?.slhdsa_cds_body
+  ? compile('slhdsa_cds_body')
+  : null;
 
 const validPkPush = hasScenario
-  ? pkPushOp === 0x20
-  : pkPushOp === 0x00 || pkPushOp === 0x20;
+  ? pkPushOp === 0x42
+  : pkPushOp === 0x00 || pkPushOp === 0x42;
 const canonical =
   raw.scripts.prevout_0.lockingType === 'p2sh32' &&
   libauth.binToHex(redeem.slice(0, 18)) === CANONICAL_PREAMBLE_HEX &&
   validPkPush &&
-  body.length === 639 &&
-  verifierBodySha256 === CANONICAL_BODY_SHA256;
+  initOp === 0x51 &&
+  body.length === CANONICAL_BODY_LEN &&
+  verifierBodySha256 === CANONICAL_BODY_SHA256 &&
+  slhdsaSlice.length === CANONICAL_SLHDSA_LEN &&
+  slhdsaBodySha256 === CANONICAL_SLHDSA_SHA256 &&
+  (hybridPrefix === null ||
+    libauth.binToHex(hybridPrefix) ===
+      libauth.binToHex(body.slice(0, CANONICAL_PREFIX_LEN))) &&
+  (slhdsaBody === null ||
+    (slhdsaBody.length === CANONICAL_SLHDSA_LEN &&
+      sha256Hex(slhdsaBody) === CANONICAL_SLHDSA_SHA256));
 
 const base = {
   canonical,
   prevoutLen: redeem.length,
   verifierBodyLen: body.length,
+  ...(hybridPrefix ? { hybridPrefixLen: hybridPrefix.length } : {}),
+  ...(slhdsaBody ? { slhdsaBodyLen: slhdsaBody.length } : {}),
   ...(raw.scripts?.fn_merkle ? { fnMerkleLen: compile('fn_merkle').length } : {}),
   ...(raw.scripts?.fn_wots_pk
     ? { fnWotsPkLen: compile('fn_wots_pk').length }
     : {}),
+  slhdsaBodySha256,
   verifierBodySha256,
 };
 
@@ -65,7 +97,7 @@ if (!hasScenario) {
     ...base,
     note:
       pkPushOp === 0x00
-        ? 'Blank template (658B stub; 690B with 32B pk_hash)'
+        ? 'Blank template (696B stub; 762B with 66B compound_pk)'
         : 'Populated template (no scenario)',
   });
   if (!canonical) process.exitCode = 1;
