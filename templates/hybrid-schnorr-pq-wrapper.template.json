@@ -1,0 +1,118 @@
+{
+  "$schema": "https://libauth.org/schemas/wallet-template-v0.schema.json",
+  "description": "Universal CHIP-2026-06 Hybrid (Schnorr-secp256k1 + lazy-loaded strict-NULLFAIL PQ CheckDataSig) P2SH32 wrapper with P2PKH32 key auth on both branches, DSProof self-pinning, and hidden full-transaction ('HYB-MIG\\x02') migration escape (scheme-agnostic blank wrapper)",
+  "name": "Universal Hybrid PQ Wrapper (Blank)",
+  "entities": {},
+  "scenarios": {
+    "debug_tx_input_0": {
+      "description": "Hybrid spend stub — replace with scenario from https://tx-debugger-4e98d2.gitlab.io/",
+      "name": "Debug Stub (Hybrid)"
+    },
+    "debug_tx_input_0_escape": {
+      "description": "Migration escape spend stub — replace with scenario from https://tx-debugger-4e98d2.gitlab.io/",
+      "name": "Debug Stub (Escape)"
+    }
+  },
+  "scripts": {
+    "input_0": {
+      "passes": [
+        "debug_tx_input_0"
+      ],
+      "name": "input_0 (Hybrid Spend)",
+      "script": "</* compound signature: 0x40 || secp_sig (64B) || pq_sig || ht (1B) */> // [[ compound_sig ]]\n</* sha256(preimage) (32B) */> // [[ mid ]]\nparam_compound_pk // [[ compound_pk ]]\n<plugin_main_pq_cds_body> // [[ main_cds_body ]]\nmain_filler_push\n<1> // [[ branch_hybrid ]]",
+      "unlocks": "prevout_0"
+    },
+    "input_0_escape": {
+      "passes": [
+        "debug_tx_input_0_escape"
+      ],
+      "name": "input_0_escape (Migration Escape)",
+      "script": "</* escape pq signature */> // [[ esc_sig ]]\n</* esc_msg_hash = HYB-MIG\\x02 tx commitment (32B; kept for [sig, msg, pk] stack symmetry) */> // [[ esc_msg_hash ]]\nparam_esc_pq_pk // [[ esc_pk ]]\n<plugin_esc_pq_cds_body> // [[ esc_cds_body ]]\n<escape_builder> // [[ escape_builder ]]\nesc_filler_push\n<0> // [[ branch_escape ]]",
+      "unlocks": "prevout_0"
+    },
+    "prevout_0": {
+      "lockingType": "p2sh32",
+      "name": "prevout_0 (Universal P2SH32 Router)",
+      "script": "// [0] P2SH32 self-pinning preamble (12B): bind signed redeemScript to exact UTXO locking bytecode (DSProof support)\n<0xaa20> OP_ACTIVEBYTECODE OP_HASH256 <0x87> OP_CAT OP_CAT // [[ expected_p2sh32 ]]\nOP_INPUTINDEX OP_UTXOBYTECODE OP_EQUALVERIFY\n\n// [1] Universal P2PKH32 + MAST hybrid / migration-escape router (zero altstack usage)\n//     Hybrid unlock: [sig, msg(mid),          pk(compound), cds_body,              (filler), <1>]\n//     Escape unlock: [sig, msg(esc_msg_hash), pk(esc_pk),   cds_body, esc_builder, (filler), <0>]\nOP_DUP OP_SIZE OP_EQUALVERIFY OP_IF // Strict {0, 1} selector (closes non-MINIMALIF gap)\n  main_filler_check\n  OP_DUP OP_SHA256 param_main_cds_hash OP_EQUALVERIFY\n  <'HYB-CDS'> OP_DEFINE\n  OP_DUP OP_HASH256 param_compound_pk_hash OP_EQUALVERIFY\n  param_pq_scheme_tag_1b // [[ pq_tag ]]\n  hybrid_prefix\n  <'HYB-CDS'> OP_INVOKE\nOP_ELSE\n  esc_filler_check\n  OP_DUP OP_SHA256 param_esc_builder_hash OP_EQUALVERIFY\n  <'ESC-BLD'> OP_TUCK OP_DEFINE OP_INVOKE // [[ computed_digest ]]\n  <3> OP_PICK OP_EQUALVERIFY // Enforces computed_digest == esc_msg_hash (stack symmetry with hybrid branch)\n  OP_DUP OP_SHA256 param_esc_cds_hash OP_EQUALVERIFY\n  <'ESC-CDS'> OP_DEFINE\n  OP_DUP OP_HASH256 param_esc_pk_hash OP_EQUALVERIFY\n  <'ESC-CDS'> OP_INVOKE\nOP_ENDIF"
+    },
+    "param_pq_scheme_tag_1b": {
+      "name": "Param: Main PQ Scheme Tag (1B)",
+      "script": "// CHIP-2026-06 1-byte PQ scheme tag (e.g. <0x08> for SLH-DSA-SHA2-128s)\n</* pq_tag (1B) */>"
+    },
+    "param_main_filler_size": {
+      "name": "Param: Main Branch Filler Size",
+      "script": "// Optional VM budget filler byte length F_main (uncomment main_filler_* if needed)\n<0>"
+    },
+    "param_esc_filler_size": {
+      "name": "Param: Escape Branch Filler Size",
+      "script": "// Optional VM budget filler byte length F_esc (uncomment esc_filler_* if needed)\n<0>"
+    },
+    "param_compound_pk": {
+      "name": "Param: Compound Public Key",
+      "script": "// Per-address CHIP-2026-06 compound pubkey: secp_pk (33B) || pq_tag (1B) || pq_pk\n</* compound pubkey */>"
+    },
+    "param_compound_pk_hash": {
+      "name": "Param: Compound Public Key Hash (P2PKH32)",
+      "script": "// Auto-computed from param_compound_pk; replace with literal 32B push for watch-only templates\n<$(param_compound_pk OP_HASH256)>"
+    },
+    "param_esc_pq_pk": {
+      "name": "Param: Escape PQ Public Key",
+      "script": "// Per-address secret escape PQ pubkey (kept private until escape spend)\n</* escape pq_pk */>"
+    },
+    "param_esc_pk_hash": {
+      "name": "Param: Escape Public Key Hash (P2PKH32)",
+      "script": "// Auto-computed from param_esc_pq_pk; replace with literal 32B push for watch-only templates or hybrid spend vectors (to keep esc_pk private)\n<$(param_esc_pq_pk OP_HASH256)>"
+    },
+    "param_main_cds_hash": {
+      "name": "Param: Main CDS Body SHA256",
+      "script": "// Auto-computed from plugin_main_pq_cds_body\n<$(<plugin_main_pq_cds_body> OP_SHA256)>"
+    },
+    "param_esc_cds_hash": {
+      "name": "Param: Escape CDS Body SHA256",
+      "script": "// Auto-computed from plugin_esc_pq_cds_body\n<$(<plugin_esc_pq_cds_body> OP_SHA256)>"
+    },
+    "param_esc_builder_hash": {
+      "name": "Param: Escape Builder SHA256",
+      "script": "// Auto-computed from escape_builder\n<$(<escape_builder> OP_SHA256)>"
+    },
+    "plugin_main_pq_cds_body": {
+      "name": "Plug-in: Main PQ CheckDataSig Body (3 -> 1)",
+      "script": "// Plug in a (3 -> 1) strict-NULLFAIL PQ CheckDataSig body: [pq_sig, msg_32B, pq_pk] -> [valid]\n// Must validate pq_sig/pq_pk lengths, restore altstack, and avoid Fn IDs 'HYB-CDS', 'ESC-CDS', 'ESC-BLD'"
+    },
+    "plugin_esc_pq_cds_body": {
+      "name": "Plug-in: Escape PQ CheckDataSig Body (3 -> 1)",
+      "script": "// Plug in a (3 -> 1) strict-NULLFAIL escape PQ CheckDataSig body (same or independent PQ family)\n// Must validate pq_sig/pq_pk lengths, restore altstack, and avoid Fn IDs 'HYB-CDS', 'ESC-CDS', 'ESC-BLD'"
+    },
+    "main_filler_check": {
+      "name": "Wrapper: Main Filler Check",
+      "script": "// Uncomment if the main PQ scheme needs non-malleable VM budget padding\n// <0> param_main_filler_size OP_NUM2BIN OP_EQUALVERIFY"
+    },
+    "main_filler_push": {
+      "name": "Wrapper: Main Filler Push",
+      "script": "// Uncomment if main_filler_check is enabled\n// <$(<0> param_main_filler_size OP_NUM2BIN)> // [[ main_filler ]]"
+    },
+    "esc_filler_check": {
+      "name": "Wrapper: Escape Filler Check",
+      "script": "// Uncomment if the escape PQ scheme needs non-malleable VM budget padding\n// <0> param_esc_filler_size OP_NUM2BIN OP_EQUALVERIFY"
+    },
+    "esc_filler_push": {
+      "name": "Wrapper: Escape Filler Push",
+      "script": "// Uncomment if esc_filler_check is enabled\n// <$(<0> param_esc_filler_size OP_NUM2BIN)> // [[ esc_filler ]]"
+    },
+    "verifier_body": {
+      "name": "Wrapper: Standalone Hybrid Verifier Body (3 -> 1)",
+      "script": "// Inline (3 -> 1) standalone composition: param_pq_scheme_tag_1b || hybrid_prefix || plugin_main_pq_cds_body\n// Stack on entry: [compound_sig, mid (32B), compound_pk]\n// Stack on exit:  [valid (bool)] (strict NULLFAIL)\nparam_pq_scheme_tag_1b\nhybrid_prefix\nplugin_main_pq_cds_body"
+    },
+    "hybrid_prefix": {
+      "name": "Wrapper: Universal Hybrid Schnorr + CDS Prefix (56B)",
+      "script": "// Stack on entry: [compound_sig, mid, compound_pk, pq_tag (1B)]\n// Stack on exit:  [pq_sig, M, pq_pk] (or ['', mid, compound_pk] if empty sig)\nOP_TOALTSTACK                         // Alt: [..., pq_tag]\nOP_ROT OP_SIZE OP_IF                  // [[ mid, compound_pk, compound_sig ]]\n  // Parse compound_pk: secp_pk (33B) || pq_tag (1B) || pq_pk (len validated by CDS body)\n  OP_SWAP                             // [[ mid, compound_sig, compound_pk ]]\n  <33> OP_SPLIT                       // [[ secp_pk, pq_elem ]]\n  <1> OP_SPLIT                        // [[ dispatch, pq_pk ]]\n  OP_SWAP OP_FROMALTSTACK OP_EQUALVERIFY // Verify dispatch == pq_tag; Alt: [...]\n  OP_TOALTSTACK                       // Alt: [..., pq_pk]\n\n  // Parse compound_sig: 0x40 || secp_sig (64B) || pq_sig (>=1B) || ht (1B)\n  OP_SWAP                             // [[ mid, secp_pk, compound_sig ]]\n  <1> OP_SPLIT                        // [[ len_byte, rest ]]\n  OP_SWAP <0x40> OP_EQUALVERIFY       // Strictly require 64B Schnorr (PQ soundness!)\n  <64> OP_SPLIT                       // [[ secp_sig, after_secp ]]\n  OP_SIZE OP_1SUB OP_DUP OP_VERIFY OP_SPLIT // Require len(pq_sig) >= 1 (strict NULLFAIL) [[ pq_sig, ht ]]\n  OP_SWAP OP_TOALTSTACK               // Alt: [..., pq_pk, pq_sig]\n\n  // Verify secp_sig || ht against TX sighash via OP_CHECKSIGVERIFY\n  OP_OVER OP_SWAP OP_CAT              // [[ secp_sig_ht ]]\n  <2> OP_PICK                         // [[ secp_pk ]]\n  OP_CHECKSIGVERIFY\n\n  // Enforce canonical 32B mid and verify the SAME 64B Schnorr sig via OP_CHECKDATASIGVERIFY\n  <2> OP_PICK                         // [[ mid ]]\n  OP_SIZE <32> OP_NUMEQUALVERIFY\n  <2> OP_ROLL                         // [[ mid, secp_pk ]]\n  OP_CHECKDATASIGVERIFY\n\n  // Compute M = SHA256(mid) = HASH256(preimage) -> [pq_sig, M, pq_pk]\n  OP_SHA256                           // [[ M ]]\n  OP_FROMALTSTACK                     // [[ pq_sig ]]\n  OP_SWAP                             // [[ pq_sig, M ]]\n  OP_FROMALTSTACK                     // [[ pq_pk ]]\nOP_ELSE\n  OP_FROMALTSTACK OP_DROP             // Drop pq_tag; Alt: [...]\n  OP_ROT OP_ROT                       // [[ '', mid, compound_pk ]]\nOP_ENDIF"
+    },
+    "escape_builder": {
+      "name": "Wrapper: Full-TX Commitment Builder (118B, 'HYB-MIG\\x02')",
+      "script": "// Pure (0 -> 1) custom rolling-hash full-transaction commitment (analogous to SIGHASH_ALL | SIGHASH_UTXOS,\n// not BIP143 wire-compatible); zero altstack usage. Explicit curr outpoint enables O(1) escape DSProofs.\n// Integer encodings: LE4 = OP_NUM2BIN(x, 4) (tx-local counts/indices), LE5 = OP_NUM2BIN(x, 5) (32-bit wire fields;\n// BCH sign-magnitude LE, identical to unsigned 5B LE for [0, 2^32 - 1] and 0x80 on byte 4 for negative int32 nVersion), LE8 = OP_NUM2BIN(x, 8).\n// Signer splits any ambiguous FT + empty-commitment immutable NFT across outputs and avoids co-spending a minting NFT with an FT-only output of the same category.\n// Input rolling hash (init acc = '' (0B); i = inCnt - 1 down to 0): acc = SHA256(acc || txhash || LE5(vout) || LE8(val) || LE5(seq) || LE8(tamt) || sha(bc) || sha(cat) || sha(comm))\n<0> OP_TXINPUTCOUNT                               // [[ in_acc, in_i ]]\nOP_BEGIN\n  OP_1SUB OP_SWAP\n  OP_OVER OP_OUTPOINTTXHASH OP_CAT\n  OP_OVER OP_OUTPOINTINDEX <5> OP_NUM2BIN OP_CAT\n  OP_OVER OP_UTXOVALUE <8> OP_NUM2BIN OP_CAT\n  OP_OVER OP_INPUTSEQUENCENUMBER <5> OP_NUM2BIN OP_CAT\n  OP_OVER OP_UTXOTOKENAMOUNT <8> OP_NUM2BIN OP_CAT\n  OP_OVER OP_UTXOBYTECODE OP_SHA256 OP_CAT\n  OP_OVER OP_UTXOTOKENCATEGORY OP_SHA256 OP_CAT\n  OP_OVER OP_UTXOTOKENCOMMITMENT OP_SHA256 OP_CAT\n  OP_SHA256                                       // [[ in_acc ]]\n  OP_SWAP OP_IFDUP OP_NOT\nOP_UNTIL                                          // [[ in_hash ]]\n\n// Output rolling hash (init acc = '' (0B); i = outCnt - 1 down to 0): acc = SHA256(acc || LE8(val) || LE8(tamt) || sha(bc) || sha(cat) || sha(comm))\n<0> OP_TXOUTPUTCOUNT                              // [[ out_acc, out_i ]]\nOP_BEGIN\n  OP_1SUB OP_SWAP\n  OP_OVER OP_OUTPUTVALUE <8> OP_NUM2BIN OP_CAT\n  OP_OVER OP_OUTPUTTOKENAMOUNT <8> OP_NUM2BIN OP_CAT\n  OP_OVER OP_OUTPUTBYTECODE OP_SHA256 OP_CAT\n  OP_OVER OP_OUTPUTTOKENCATEGORY OP_SHA256 OP_CAT\n  OP_OVER OP_OUTPUTTOKENCOMMITMENT OP_SHA256 OP_CAT\n  OP_SHA256                                       // [[ out_acc ]]\n  OP_SWAP OP_IFDUP OP_NOT\nOP_UNTIL                                          // [[ out_hash ]]\n\n// Final digest (131B): SHA256('HYB-MIG\\x02' || LE5(ver) || LE5(locktime) || LE4(inIdx) || LE4(inCnt) || LE4(outCnt) || curr_txhash || LE5(curr_vout) || in_hash || out_hash)\nOP_CAT                                            // [[ in_out_hashes ]]\n<0x4859422d4d494702>                              // 'HYB-MIG' || 0x02\nOP_TXVERSION <5> OP_NUM2BIN OP_CAT\nOP_TXLOCKTIME <5> OP_NUM2BIN OP_CAT\nOP_INPUTINDEX <4> OP_NUM2BIN OP_CAT\nOP_TXINPUTCOUNT <4> OP_NUM2BIN OP_CAT\nOP_TXOUTPUTCOUNT <4> OP_NUM2BIN OP_CAT\nOP_INPUTINDEX OP_OUTPOINTTXHASH OP_CAT\nOP_INPUTINDEX OP_OUTPOINTINDEX <5> OP_NUM2BIN OP_CAT\nOP_SWAP OP_CAT\nOP_SHA256                                         // [[ hyb_mig_digest ]]"
+    }
+  },
+  "supported": [
+    "BCH_2026_05"
+  ]
+}
