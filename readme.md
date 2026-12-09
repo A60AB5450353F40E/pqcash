@@ -476,7 +476,7 @@ Spending a `P2SH32` output locked to the wrapper on an unauthorized transaction 
 
 ## Revisions
 
-**Revision 3.0**
+**Revision 3.0** (tags: [Gitlab](https://gitlab.com/0353F40E/pqcash/-/tags/rev3.0), [Github](https://github.com/A60AB5450353F40E/pqcash/releases/tag/rev3.0))
 - Introduced the universal, scheme-agnostic `317B` `P2SH32` wrapper (`305B` without filler checks) with parameterized `P2SH32`/`P2SH20` self-pinning (`param_p2sh_self_pin`), strict `{0, 1}` branch routing (`OP_DUP OP_SIZE OP_EQUALVERIFY OP_IF`), `P2PKH32` (`OP_HASH256`) key authentication, and MAST lazy loading (`'HYB-CDS'`, `'ESC-BLD'`, `'ESC-CDS'`) on both branches.
 - Added the hidden `118B` `'HYB-MIG\x02'` full-transaction migration escape builder with zero `OP_CHECKSIG` calls (surviving standalone `secp256k1` deprecation under draft CHIP-2026-12), independent escape key/plug-in commitments (surviving primary-PQ cryptanalysis), and explicit `curr_txhash || LE5(curr_vout)` for O(1) post-quantum escape DSProofs.
 - Generalized `hybrid_prefix` (`56B`) to take any 1-byte CHIP-2026-06 PQ scheme tag and enforce `len(pq_sig) >= 1` under strict `NULLFAIL` without hardcoding PQ lengths.
