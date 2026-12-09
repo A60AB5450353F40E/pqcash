@@ -9,6 +9,8 @@ We specify a scheme-agnostic `317`-byte `P2SH` wrapper—defaulting to `P2SH32` 
 
 **Keywords:** Blockchain, Post-Quantum Cryptography, SLH-DSA, SPHINCS+, Hybrid Signatures, Schnorr, DSProofs, MAST, Bitcoin Cash Script.
 
+[*(link to discussion)*](https://bitcoincashresearch.org/t/universal-hybrid-post-quantum-wrapper-and-slh-dsa-sha2-128s-verifier-in-bitcoin-cash-script/2745)
+
 ## Introduction
 
 Bitcoin Cash secures funds with elliptic-curve signatures over secp256k1, whose discrete-logarithm assumption falls to Shor's algorithm on a sufficiently large fault-tolerant quantum computer[\[1\]](https://quantumai.google/static/site-assets/downloads/cryptocurrency-whitepaper.pdf). Consensus proposals such as `CHIP-2026-06: Post-Quantum and Hybrid Signatures`[\[2\]](https://gitlab.com/mainnet-pat/chip-2026-06-generic-sigs) address this by overloading `OP_CHECKSIG` with a scheme registry and vendored C verifiers. Until such an upgrade activates—or for vaults and covenants requiring immediate quantum resistance without consensus wait time—users need a mainnet-deployable construction that also survives future deprecation of standalone `secp256k1` signatures.
