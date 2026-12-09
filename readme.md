@@ -3,7 +3,7 @@
     Author: bitcoincashautist, mainnet_pat
     Last Edit Date: 2026-12-09 (revision 3.0)
 
-**Abstract.** Post-quantum (PQ) signatures on Bitcoin-derived networks are widely assumed to require a consensus hard fork. While native proposals such as CHIP-2026-06 offer the cleanest long-term path, Bitcoin Cash's May 2025 and May 2026 virtual machine upgrades make a complete hybrid PQ vault executable in pure Script today, with no consensus change.
+**Abstract.** Post-quantum (PQ) signatures on Bitcoin-derived networks are widely assumed to require a consensus hard fork. While native proposals such as `CHIP-2026-06: Post-Quantum and Hybrid Signatures` offer the cleanest long-term path, Bitcoin Cash's May 2025 and May 2026 virtual machine upgrades make a complete hybrid PQ vault executable in pure Script today, with no consensus change.
 
 We specify a scheme-agnostic `317`-byte `P2SH32` wrapper combining two paths: a primary `secp256k1 + PQ` hybrid branch with byte-for-byte CHIP-2026-06 v0.2 wire parity, full BCH sighash support, and 128-bit QROM binding soundness; and a hidden, pure-PQ full-transaction escape using zero `OP_CHECKSIG` calls that survives both future standalone `secp256k1` deprecation and primary-PQ cryptanalysis. Using self-pinning for Double-Spend Proof readiness, lazy-loaded verifier modules, and non-malleable VM-budget padding, we instantiate the wrapper with FIPS 205 Pure SLH-DSA-SHA2-128s within `BCH_2026_05` standard relay limits and verify both spend paths live on Bitcoin Cash mainnet.
 
@@ -11,15 +11,13 @@ We specify a scheme-agnostic `317`-byte `P2SH32` wrapper combining two paths: a 
 
 ## Introduction
 
-Bitcoin Cash secures funds with elliptic-curve signatures over secp256k1, whose discrete-logarithm assumption falls to Shor's algorithm on a sufficiently large fault-tolerant quantum computer[\[1\]](https://quantumai.google/static/site-assets/downloads/cryptocurrency-whitepaper.pdf). Consensus proposals such as CHIP-2026-06[\[2\]](https://gitlab.com/mainnet-pat/chip-2026-06-generic-sigs) address this by overloading `OP_CHECKSIG` with a scheme registry and vendored C verifiers. Until such an upgrade activates—or for vaults and covenant protocols requiring immediate quantum resistance without consensus wait time—users need a mainnet-deployable construction that also survives future deprecation of standalone `secp256k1` signatures.
+Bitcoin Cash secures funds with elliptic-curve signatures over secp256k1, whose discrete-logarithm assumption falls to Shor's algorithm on a sufficiently large fault-tolerant quantum computer[\[1\]](https://quantumai.google/static/site-assets/downloads/cryptocurrency-whitepaper.pdf). Consensus proposals such as `CHIP-2026-06: Post-Quantum and Hybrid Signatures`[\[2\]](https://gitlab.com/mainnet-pat/chip-2026-06-generic-sigs) address this by overloading `OP_CHECKSIG` with a scheme registry and vendored C verifiers. Until such an upgrade activates—or for vaults and covenants requiring immediate quantum resistance without consensus wait time—users need a mainnet-deployable construction that also survives future deprecation of standalone `secp256k1` signatures.
 
-Pure-Script emulation of post-quantum signatures was long regarded as infeasible under Bitcoin Script limits. Leading lattice schemes (ML-DSA, FN-DSA) hash with SHAKE-256 (SHA-3), which Script lacks, while stateless hash-based schemes (FIPS 205 SLH-DSA / SPHINCS+[\[3\]](https://csrc.nist.gov/pubs/fips/205/final)) require roughly 2,100 SHA-256 invocations per spend. Two consecutive BCH VM upgrades removed those barriers: targeted VM limits[\[4\]](https://github.com/bitjson/bch-vm-limits/) and 10,000-byte integers[\[5\]](https://github.com/bitjson/bch-bigint/) in May 2025 lifted the 520-byte element cap to 10,000 bytes and scaled hash-iteration and operation-cost budgets with unlocking length; bounded loops[\[6\]](https://github.com/bitjson/bch-loops), functions[\[7\]](https://github.com/bitjson/bch-functions), bitwise operations[\[8\]](https://github.com/bitjson/bch-bitwise), and P2S standardness[\[9\]](https://github.com/bitjson/bch-p2s) in May 2026 supplied compact iteration, subroutines, and standard relay up to the 10,000-byte unlocking ceiling.
-
-This specification combines those VM capabilities into a minimal `317`-byte `P2SH32` wrapper that pairs CHIP-2026-06-compatible `secp256k1 + PQ` hybrid spending with a hidden pure-PQ migration escape, backed by a plug-in FIPS 205 Pure SLH-DSA-SHA2-128s verifier and formal QROM soundness analysis.
+Pure-Script PQ verification was long considered infeasible under Bitcoin Script limits: lattice schemes (ML-DSA, FN-DSA) hash with SHAKE-256, while stateless hash-based schemes (FIPS 205 SLH-DSA / SPHINCS+[\[3\]](https://csrc.nist.gov/pubs/fips/205/final)) require roughly 2,100 SHA-256 invocations per spend. Bitcoin Cash's May 2025 and May 2026 VM upgrades (summarized in [Dependencies](#dependencies)) lifted those barriers, making a compact, standard-relay hybrid PQ wrapper—instantiated with FIPS 205 Pure SLH-DSA-SHA2-128s and backed by a formal QROM soundness proof—practical on mainnet today.
 
 ## Comparison With Native Opcode Overloading (CHIP-2026-06)
 
-This wrapper and CHIP-2026-06 v0.2[\[2\]](https://gitlab.com/mainnet-pat/chip-2026-06-generic-sigs) are complementary rather than competing: the hybrid branch verifies the exact same `secp256k1 + PQ` compound wire format (`0x40`-framed 64-byte Schnorr leg, 1-byte PQ scheme tag, PQ signature leg, trailing sighash byte) and supports arbitrary future PQ plug-ins alongside FIPS 205 Pure SLH-DSA-SHA2-128s (`0x08`).
+This wrapper and `CHIP-2026-06: Post-Quantum and Hybrid Signatures` v0.2[\[2\]](https://gitlab.com/mainnet-pat/chip-2026-06-generic-sigs) are complementary: the hybrid branch verifies the exact same `secp256k1 + PQ` compound wire format (`0x40`-framed 64-byte Schnorr leg, 1-byte PQ scheme tag, PQ signature leg, trailing sighash byte) and supports arbitrary future PQ plug-ins alongside FIPS 205 Pure SLH-DSA-SHA2-128s (`0x08`).
 
 | Property | This Wrapper (BCH_2026_05) | CHIP-2026-06 v0.2 (Native Overload) |
 | --- | --- | --- |
@@ -27,15 +25,15 @@ This wrapper and CHIP-2026-06 v0.2[\[2\]](https://gitlab.com/mainnet-pat/chip-20
 | Output / commitment options | P2SH32 (default, 128-bit PQ) or P2SH20 (~80-bit PQ) | P2PKH20, P2PKH32, P2SH20, or P2SH32 |
 | Wire format parity | Exact on hybrid branch (tag, compound_pk, compound_sig) | Exact |
 | Single-input unlock size (SLH-DSA) | 9,765B hybrid / 9,785B escape (317B redeemScript) | ~7,992B (P2PKH) |
-| Supported sighash flags | All BCH flags (hybrid); full-TX HYB-MIG\x02 (escape) | All BCH flags |
+| Supported sighash flags | All current & future double-SHA256 flags (hybrid); full-TX HYB-MIG\x02 (escape) | All BCH flags |
 | Survives secp256k1 deprecation | Yes (hidden pure-PQ escape branch, 0 OP_CHECKSIG) | Yes (native compound keys exempt) |
 | Crypto-agility / backup PQ family | Built-in (independent hidden escape PQ scheme + key) | Protocol-level scheme registry |
 | Double-Spend Proof (DSP) | Ready via 12B self-pinning + O(1) escape outpoint (needs node policy) | Native P2PKH20 via existing opaque-blob wire |
 | Validation cost model (SLH-DSA) | ~4,355 avg SHA-256 iters, ~7.0M opCost (standard CashVM) | Native C verifier (sigcheck cost = 33) |
 | Tail VM-limit retry risk | <0.05% (reroll via opt_rand) | None (worst-case sigcheck calibrated) |
-| Custom contract composability | Plug-in (3 -> 1) modules + 56B hybrid_prefix; strict NULLFAIL | Native OP_CHECKSIG / OP_CHECKDATASIG |
+| Custom contract composability | Plug-in (3 -> 1) modules + 56B hybrid_prefix; position-agnostic; strict NULLFAIL | Native OP_CHECKSIG / OP_CHECKDATASIG |
 
-For long-horizon cold storage and quantum-resistant covenants today, the wrapper removes both consensus wait time and deprecation lock-in at a ~1.77 KB per-spend overhead. Once CHIP-2026-06 activates, wallets holding the exact same hybrid keypairs migrate directly to native `OP_CHECKSIG` spends—and if standalone `secp256k1` `OP_CHECKSIG` is ever deprecated before a vault is swept, the hidden escape branch unlocks the funds cleanly without a consensus carve-out.
+At a ~1.77 KB per-spend overhead, wallets can deploy long-horizon PQ vaults immediately and migrate the exact same hybrid keypairs directly to native `OP_CHECKSIG` once CHIP-2026-06 activates—while keeping a deprecation-proof escape path if standalone `secp256k1` is deprecated beforehand.
 
 ## Dependencies
 
@@ -45,20 +43,20 @@ Required by the wrapper and SLH-DSA plug-in on `BCH_2026_05`:
 | --- | --- | --- |
 | OP_CHECKDATASIGVERIFY[\[11\]](https://documentation.cash/protocol/forks/op_checkdatasig.html) | 2018 | Binds Schnorr signature to SHA256(mid) = M (hybrid_prefix only) |
 | BCH Schnorr signatures[\[12\]](https://documentation.cash/protocol/forks/2019-05-15-schnorr.html) | 2019 | Unique nonce point R' via Jacobi symbol on R'.y (hybrid_prefix only) |
-| Native introspection[\[10\]](https://gitlab.com/GeneralProtocols/research/chips/-/blob/master/CHIP-2021-02-Add-Native-Introspection-Opcodes.md) | 2022 | P2SH32 self-pinning [0] and escape_builder only (absent from hybrid_prefix and PQ plug-ins) |
-| P2SH32[\[13\]](https://cashtokens.org/docs/spec/chip) | 2023 | 128-bit PQ script-hash lock (P2SH20 optional for ~80-bit PQ) |
-| Targeted VM limits[\[4\]](https://github.com/bitjson/bch-vm-limits/) | 2025 | 10,000-byte element limit; length-scaled hash/opCost budgets |
-| 10,000-byte integers[\[5\]](https://github.com/bitjson/bch-bigint/) | 2025 | 168-bit md and 144-bit WOTS+ nibble packing |
-| Bounded loops[\[6\]](https://github.com/bitjson/bch-loops) | 2026 | Escape rolling hashes, WOTS+ table synthesis, FORS (14), XMSS (7), Merkle walks |
-| Functions (OP_DEFINE/OP_INVOKE)[\[7\]](https://github.com/bitjson/bch-functions) | 2026 | MAST lazy loading ('HYB-CDS', 'ESC-BLD', 'ESC-CDS') and SLH-DSA dispatch ('SLH'\|\|0x00..0x11) |
-| Bitwise operations[\[8\]](https://github.com/bitjson/bch-bitwise) | 2026 | OP_AND bitmasking, OP_RSHIFTBIN, and OP_LSHIFTNUM / OP_RSHIFTNUM |
-| P2S standardness[\[9\]](https://github.com/bitjson/bch-p2s) | 2026 | Lifts 1,650-byte unlocking standardness cap to 10,000 bytes |
+| CHIP-2021-02: Native Introspection Opcodes[\[10\]](https://gitlab.com/GeneralProtocols/research/chips/-/blob/master/CHIP-2021-02-Add-Native-Introspection-Opcodes.md) | 2022 | P2SH32 self-pinning [0] and escape_builder only (absent from hybrid_prefix and PQ plug-ins) |
+| CHIP-2022-02: CashTokens (P2SH32)[\[13\]](https://cashtokens.org/docs/spec/chip) | 2023 | 128-bit PQ script-hash lock (P2SH20 optional for ~80-bit PQ) |
+| CHIP-2021-05: Targeted Virtual Machine Limits[\[4\]](https://github.com/bitjson/bch-vm-limits/) | 2025 | 10,000-byte element limit; length-scaled hash/opCost budgets |
+| CHIP-2024-07: High-Precision Arithmetic[\[5\]](https://github.com/bitjson/bch-bigint/) | 2025 | 168-bit md and 144-bit WOTS+ nibble packing |
+| CHIP-2021-05: Bounded Looping Operations[\[6\]](https://github.com/bitjson/bch-loops) | 2026 | Escape rolling hashes, WOTS+ table synthesis, FORS (14), XMSS (7), Merkle walks |
+| CHIP-2025-05: Function Definition and Invocation Operations[\[7\]](https://github.com/bitjson/bch-functions) | 2026 | MAST lazy loading ('HYB-CDS', 'ESC-BLD', 'ESC-CDS') and SLH-DSA dispatch ('SLH'\|\|0x00..0x11) |
+| CHIP-2025-05: Re-Enable Bitwise Operations[\[8\]](https://github.com/bitjson/bch-bitwise) | 2026 | OP_AND bitmasking, OP_RSHIFTBIN, and OP_LSHIFTNUM / OP_RSHIFTNUM |
+| CHIP-2024-12: Pay to Script[\[9\]](https://github.com/bitjson/bch-p2s) | 2026 | Lifts 1,650-byte unlocking standardness cap to 10,000 bytes |
 
 Notice the strict separation of concerns: PQ plug-ins (`slhdsa_cds_body`) use **zero** `secp256k1`, `OP_CHECKSIG`, or introspection opcodes; `hybrid_prefix` adds only `OP_CHECKSIGVERIFY` + `OP_CHECKDATASIGVERIFY` (zero introspection); `escape_builder` uses only introspection + `OP_SHA256` (zero `OP_CHECKSIG`); and `prevout_0` uses zero altstack slots.
 
 ## Reference Templates, Mainnet Vectors, and Canonical Module Digests
 
-Each Libauth / Bitauth IDE template in `templates/` is paired 1-to-1 with a sibling `.check.mjs` script that verifies bytecode lengths, structural invariants, canonical SHA-256 digests, and (for spend vectors) `BCH_2026_05` standard-relay execution via `@bitauth/libauth`:
+Each Libauth / Bitauth IDE template in `templates/` is paired 1-to-1 with a `.check.mjs` script that verifies bytecode lengths, structural invariants, canonical SHA-256 digests, and (for spend vectors) `BCH_2026_05` standard-relay execution via `@bitauth/libauth`:
 
 - **Universal blank wrapper (scheme-agnostic, 305B `prevout_0`):**
     - [templates/hybrid-schnorr-pq-wrapper.template.json](templates/hybrid-schnorr-pq-wrapper.template.json) ([Open in Bitauth IDE](https://ide.bitauth.com/import-gist/2c649cffb7721222adf3c0bfbeccd0d6))
@@ -66,11 +64,10 @@ Each Libauth / Bitauth IDE template in `templates/` is paired 1-to-1 with a sibl
 - **SLH-DSA-SHA2-128s blank template (317B `prevout_0`):**
     - [templates/hybrid-schnorr-slhdsa-128s.template.json](templates/hybrid-schnorr-slhdsa-128s.template.json) ([Open in Bitauth IDE](https://ide.bitauth.com/import-gist/fbdbd37b729abb48bb047c8cc5ce474a))
     - Checker: [templates/hybrid-schnorr-slhdsa-128s.template.check.mjs](templates/hybrid-schnorr-slhdsa-128s.template.check.mjs)
-- **SLH-DSA-SHA2-128s mainnet spend vectors (both branches on the same 317B `P2SH32` lock `0xc1a354f0...2d83`):**
+- **SLH-DSA-SHA2-128s mainnet spend vectors (same 317B `P2SH32` lock `0xc1a354f0...2d83`; measured metrics in [VM Budget Profile](#vm-budget-profile-bch_2026_05-standard-relay)):**
     - [templates/hybrid-schnorr-slhdsa-128s.mainnet.json](templates/hybrid-schnorr-slhdsa-128s.mainnet.json) ([Open in Bitauth IDE](https://ide.bitauth.com/import-gist/a9f76e44c1d1679a6cce59ef12414831))
     - Checker: [templates/hybrid-schnorr-slhdsa-128s.mainnet.check.mjs](templates/hybrid-schnorr-slhdsa-128s.mainnet.check.mjs)
-    - **Hybrid spend ([TX `aebd17ed...7732`](https://bchexplorer.cash/tx/aebd17ed98e54d0175371052c1798bf49a47f300d8d4ae5be00a6949c5987732)):** `L = 9,765B`, `opCost = 7,175,860 / 7,844,800`, `hashDigestIterations = 4,575 / 4,903`, `sigChecks = 2 / 228`
-    - **Escape spend ([TX `265b690d...4535`](https://bchexplorer.cash/tx/265b690d764ea3ce0a16fd1600335a160d45468b3359b1f982993cdf03e44535)):** `L = 9,785B`, `opCost = 7,013,188 / 7,860,800`, `hashDigestIterations = 4,466 / 4,913`, `sigChecks = 0 / 228`
+    - **Hybrid spend:** [TX `aebd17ed...7732`](https://bchexplorer.cash/tx/aebd17ed98e54d0175371052c1798bf49a47f300d8d4ae5be00a6949c5987732) · **Escape spend:** [TX `265b690d...4535`](https://bchexplorer.cash/tx/265b690d764ea3ce0a16fd1600335a160d45468b3359b1f982993cdf03e44535)
 
 ### Canonical Module Registry
 
@@ -135,37 +132,26 @@ Key design properties of `prevout_0`:
 
 - **Strict `{0, 1}` branch selector in 3 bytes (`OP_DUP OP_SIZE OP_EQUALVERIFY`):** Because `OP_EQUALVERIFY` is byte-exact and the minimal `ScriptNum` encoding of any integer `k >= 2` has byte length strictly less than `k`, the only two byte strings equal to their own byte length are `""` (`0`, taking `OP_ELSE`) and `0x01` (`1`, taking `OP_IF`). Non-canonical truthy values like `0x02` or `0x0100` abort immediately, closing BCH's non-`MINIMALIF` gap without extra opcodes.
 - **Full `redeemScript` signing on the hybrid branch:** Because `hybrid_prefix` runs inline inside `prevout_0` rather than inside `OP_INVOKE`, `OP_CHECKSIGVERIFY` signs the entire 317-byte `redeemScript` as `scriptCode`—binding both branches' commitments automatically while keeping `redeemScript` compact.
-- **Two-layer key and scheme privacy:** In a normal hybrid spend, `esc_pk`, `escape_builder`, and `esc_cds_body` are never revealed on-chain (protected behind 256-bit hashes). Even if the primary PQ scheme is later broken or standalone `secp256k1` `OP_CHECKSIG` is deprecated, the escape branch can hold a completely independent PQ keypair and—if desired—a completely independent PQ signature family (e.g., LMS or FN-DSA-512) without touching the hybrid branch.
+- **Two-layer key and scheme privacy:** In a normal hybrid spend, `esc_pk`, `escape_builder`, and `esc_cds_body` are never revealed on-chain (protected behind 256-bit hashes). The escape branch can hold an independent PQ keypair and, if desired, an independent PQ signature family (e.g., LMS or FN-DSA-512) without touching the hybrid branch.
 - **Stack symmetry on `esc_msg_hash`:** In the escape branch, `input_0_escape` pushes `esc_msg_hash` (32B) in the same stack slot as `mid` and `prevout_0` asserts `<3> OP_PICK OP_EQUALVERIFY` against `computed_digest` (preserving identical `[sig, msg, pk, ...]` bottom-stack symmetry across both branches for debuggers and indexers; custom contracts that prefer saving 33 unlocking bytes and 1 `redeemScript` byte can omit `esc_msg_hash` and `OP_SWAP` `computed_digest` directly into `<'ESC-CDS'> OP_INVOKE`).
 
-### Unlocking Stacks and Wire Format
+### Unlocking Stacks, Wire Format, and Byte Breakdown (SLH-DSA-128s, `F = 800`)
 
-#### Hybrid Spend (`input_0`, selector `<1>`)
+Bottom to top before the P2SH32 `redeemScript` push:
+- **Hybrid (`input_0`):** `[compound_sig, mid, compound_pk, main_cds_body, (main_filler), <1>]`
+- **Escape (`input_0_escape`):** `[esc_sig, esc_msg_hash, esc_pk, esc_cds_body, escape_builder, (esc_filler), <0>]`
 
-Bottom to top: `[compound_sig, mid, compound_pk, main_cds_body, (main_filler), <1>]`.
-
-| Element | Length (SLH-DSA-128s) | Layout | Role |
+| Stack Slot | Hybrid Push (Wire) | Escape Push (Wire) | Payload Layout & Role |
 | --- | --- | --- | --- |
-| compound_sig | 7,922B (or 0B) | 0x40 \|\| secp_sig (64B) \|\| pq_sig (7,856B) \|\| ht (1B) | CHIP-2026-06 v0.2 compound signature + sighash flag |
-| mid | 32B | SHA256(sighash_preimage) | First SHA-256 pass of BCH double-SHA256 sighash |
-| compound_pk | 66B | secp_pk (33B) \|\| pq_tag (1B = 0x08) \|\| pq_pk (32B) | Verified against param_compound_pk_hash via OP_HASH256 |
-| main_cds_body | 613B | slhdsa_init (294B) \|\| slhdsa_cds_core (319B) | Lazy-loaded at 'HYB-CDS' after OP_SHA256 check |
-| main_filler | 800B | 0x00 * 800 (optional per PQ scheme) | Non-malleable VM budget padding verified by main_filler_check |
-| branch_hybrid | 1B (OP_1) | 0x01 | Strict {0, 1} selector taking OP_IF |
-
-#### Migration Escape Spend (`input_0_escape`, selector `<0>`)
-
-Bottom to top: `[esc_sig, esc_msg_hash, esc_pk, esc_cds_body, escape_builder, (esc_filler), <0>]`.
-
-| Element | Length (SLH-DSA-128s) | Layout | Role |
-| --- | --- | --- | --- |
-| esc_sig | 7,856B | Pure FIPS 205 SLH-DSA-SHA2-128s signature over esc_msg_hash | Verified directly by 'ESC-CDS' (0 OP_CHECKSIG calls) |
-| esc_msg_hash | 32B | 'HYB-MIG\x02' commitment digest computed by escape_builder | Pinned equal to computed_digest via <3> OP_PICK OP_EQUALVERIFY |
-| esc_pk | 32B | Secret escape PK.seed (16B) \|\| PK.root (16B) | Verified against param_esc_pk_hash via OP_HASH256 |
-| esc_cds_body | 613B | slhdsa_cds_body (or independent PQ plug-in) | Lazy-loaded at 'ESC-CDS' after OP_SHA256 check |
-| escape_builder | 118B | 'HYB-MIG\x02' full-transaction commitment builder | Lazy-loaded and invoked at 'ESC-BLD' after OP_SHA256 check |
-| esc_filler | 800B | 0x00 * 800 (optional per PQ scheme) | Non-malleable VM budget padding verified by esc_filler_check |
-| branch_escape | 1B (OP_0) | "" (empty push) | Strict {0, 1} selector taking OP_ELSE |
+| Signature | 7,925B (OP_PUSHDATA2 + 7,922B) | 7,859B (OP_PUSHDATA2 + 7,856B) | Hybrid: 0x40 \|\| secp_sig (64B) \|\| pq_sig (7,856B) \|\| ht (1B) (or 0B). Escape: pure FIPS 205 esc_sig |
+| Message / digest | 33B (0x20 + 32B) | 33B (0x20 + 32B) | Hybrid: mid = SHA256(sighash_preimage). Escape: 'HYB-MIG\x02' esc_msg_hash pinned via <3> OP_PICK OP_EQUALVERIFY |
+| Public key | 67B (0x42 + 66B) | 33B (0x20 + 32B) | Hybrid: secp_pk (33B) \|\| pq_tag (0x08) \|\| pq_pk (32B). Escape: PK.seed (16B) \|\| PK.root (16B). Both P2PKH32-checked |
+| PQ CDS body | 616B (OP_PUSHDATA2 + 613B) | 616B (OP_PUSHDATA2 + 613B) | slhdsa_init (294B) \|\| slhdsa_cds_core (319B) (or independent escape PQ plug-in), lazy-loaded after OP_SHA256 |
+| escape_builder | 0B (omitted) | 120B (OP_PUSHDATA1 + 118B) | 'HYB-MIG\x02' full-TX commitment builder, lazy-loaded at 'ESC-BLD' after OP_SHA256 |
+| Filler (optional) | 803B (OP_PUSHDATA2 + 800B) | 803B (OP_PUSHDATA2 + 800B) | 0x00 * 800 non-malleable VM-budget padding verified byte-for-byte |
+| Branch selector | 1B (OP_1 = 0x51) | 1B (OP_0 = 0x00) | Strict {0, 1} selector taking OP_IF (hybrid) or OP_ELSE (escape) |
+| redeemScript | 320B (OP_PUSHDATA2 + 317B) | 320B (OP_PUSHDATA2 + 317B) | P2SH32 prevout_0 router |
+| Total unlockingBytecode L | 9,765B (235B spare) | 9,785B (215B spare) | Under 10,000B standard & consensus ceiling |
 
 ### Scheme-Agnostic `hybrid_prefix` (56B)
 
@@ -178,7 +164,7 @@ Bottom to top: `[esc_sig, esc_msg_hash, esc_pk, esc_cds_body, escape_builder, (e
 
 ### Full-Transaction Migration Escape Builder (`escape_builder`, 118B, `'HYB-MIG\x02'`)
 
-`escape_builder` (`SHA256 = 0x6c7e005a...31ba`) is a pure `(0 -> 1)` function with zero altstack usage that computes a custom rolling-hash full-transaction commitment analogous to `SIGHASH_ALL | SIGHASH_UTXOS` (not BIP143 wire-compatible) without any `OP_CHECKSIG` calls. Integer encodings use BCH `OP_NUM2BIN` sign-magnitude little-endian: `LE4` (4 bytes) for transaction-local counts and indices (`inIdx`, `inCnt`, `outCnt`), `LE5` (5 bytes) for 32-bit wire fields (`ver`, `locktime`, `vout`, `seq`—identical to unsigned 5-byte LE on `[0, 2^32 - 1]` and setting `0x80` on byte 4 for negative `int32` `nVersion`), and `LE8` (8 bytes) for satoshi values and fungible token amounts.
+`escape_builder` (`SHA256 = 0x6c7e005a...31ba`) is a pure `(0 -> 1)` function with zero altstack usage that computes a custom rolling-hash full-transaction commitment analogous to `SIGHASH_ALL | SIGHASH_UTXOS` (not BIP143 wire-compatible) without any `OP_CHECKSIG` calls. Integer encodings use BCH `OP_NUM2BIN` sign-magnitude little-endian: `LE4` (4 bytes) for transaction-local counts and indices (`inIdx`, `inCnt`, `outCnt`), `LE5` (5 bytes) for 32-bit wire fields (`ver`, `locktime`, `vout`, `seq`—5 bytes are required because 4-byte sign-magnitude only covers $[-(2^{31}-1),\, 2^{31}-1]$, excluding unsigned 32-bit values $\ge 2^{31}$ and two's-complement `int32` $-2^{31}$; `LE5` is identical to unsigned 5-byte LE on $[0, 2^{32}-1]$ and equals sign-magnitude `LE4(|nVersion|) || 0x80` for negative `int32` `nVersion`, e.g., `-1` $\to$ `0100000080`), and `LE8` (8 bytes) for satoshi values and fungible token amounts.
 
 ```text
 1. Input rolling hash (in_hash, 32B):
@@ -204,7 +190,7 @@ Bottom to top: `[esc_sig, esc_msg_hash, esc_pk, esc_cds_body, escape_builder, (e
 
 Explicitly placing `curr_txhash || LE5(curr_vout)` in the top-level 131-byte preimage enables O(1) post-quantum escape Double-Spend Proofs regardless of transaction input or output count, while `in_hash` already commits to `OP_UTXOBYTECODE` (the full `scriptPubKey`) and every CashTokens field of every input.
 
-*(CashTokens introspection caveat: under CHIP-2022-02, an output carrying fungible tokens (`FT > 0`) with no NFT and an output carrying `FT > 0` plus an immutable NFT with an empty 0-byte commitment yield identical `(OUTPUTTOKENAMOUNT, OUTPUTTOKENCATEGORY, OUTPUTTOKENCOMMITMENT)` tuples. Signers using `escape_builder` must split any ambiguous `FT + empty-commitment immutable NFT` across separate outputs, and must neither co-spend a minting NFT of category `C` nor intentionally burn a mutable or empty-commitment immutable NFT of category `C` in an escape transaction that creates an FT-only output of category `C`.)*
+**Escape CashTokens introspection rule (applies to the escape path only):** Under `CHIP-2022-02: CashTokens`[\[13\]](https://cashtokens.org/docs/spec/chip), an output carrying fungible tokens (`FT > 0`) with no NFT and an output carrying `FT > 0` plus an immutable NFT with an empty 0-byte commitment yield identical `(OUTPUTTOKENAMOUNT, OUTPUTTOKENCATEGORY, OUTPUTTOKENCOMMITMENT)` tuples (and likewise for UTXO introspection). Because this affects the whole transaction, an escape signer must split any ambiguous `FT + empty-commitment immutable NFT` across separate outputs, and must refuse to participate in any escape transaction where the escape UTXO or *any* co-spent input carries an ambiguous combo, supplies a minting NFT of category `C`, or intentionally burns a mutable or empty-commitment immutable NFT of category `C` alongside an FT-only (or ambiguous) output of category `C`. The primary hybrid path has no such caveat (see [CoinJoin, CashFusion, and Multi-Input Contract Composability](#coinjoin-cashfusion-and-multi-input-contract-composability)).
 
 ### SLH-DSA-SHA2-128s Plug-In (`slhdsa_init` + `slhdsa_cds_core`)
 
@@ -235,41 +221,34 @@ Any custom PQ `CheckDataSig` body plugged into `plugin_main_pq_cds_body` or `plu
 | 0x534c4810 | fn_merkle | slhdsa_init | [adrs_prefix, auth_path, leaf_idx, leaf_node, tree_height] | [root_node] | Walks tree_height Merkle levels (adrs_prefix ends in 0x000000) |
 | 0x534c4811 | fn_wots_pk | slhdsa_init | [layer_tree_prefix, kp_be4, wots_sig, msg_16B] | [wots_pk_16B] | Computes WOTS+ checksum, invokes 'SLH'\|\|byte(d) on 35 chains, hashes WOTS_PK |
 
+## CoinJoin, CashFusion, and Multi-Input Contract Composability
+
+- **All current and future sighash flags (hybrid branch):** Because `hybrid_prefix` forwards the trailing `ht` byte directly to `OP_CHECKSIGVERIFY` without masking, the hybrid path natively supports every current BCH sighash combination (`ALL`, `NONE`, `SINGLE`, `ANYONECANPAY`, `UTXOS`) as well as any future double-SHA256 BCH sighash flag (e.g., a future `NOINPUT`/`ANYPREVOUT` flag) with zero contract changes.
+- **CoinJoin and CashFusion compatibility:** Receiving into a `P2SH32` vault is a standard 35-byte output with zero size overhead. On the spending side, hybrid verification scales $O(1)$ in transaction size (constant `615` fixed SHA-256 iterations even in a 100-input CoinJoin), making it directly compatible with CoinJoin protocols—and with CashFusion once coordinators support non-P2PKH unlocking scripts and variable input-size fee accounting (subject to `MAX_STANDARD_TX_SIZE = 100 KB`, i.e., $\le 10$ SLH-DSA inputs per transaction, and ~0.6 s C signing time).
+- **Position- and shape-agnostic multi-input composability:** Neither `prevout_0` (`OP_INPUTINDEX` dynamic self-pinning), `hybrid_prefix`, `slhdsa_cds_body`, nor `escape_builder` imposes any requirement on input index placement or transaction shape—the spender decides at signing time, allowing wrapped UTXOs to compose seamlessly with multi-input covenants, atomic swaps, and DeFi contracts.
+- **Unambiguous CashTokens commitments on the hybrid branch:** Under `CHIP-2022-02: CashTokens`, `OP_CHECKSIG` commits to the spent input's own raw serialized token prefix under *every* sighash flag, and `SIGHASH_SINGLE` / `SIGHASH_ALL` commit unambiguously to raw serialized outputs—so `OP_CHECKSIG`-based DEX/orderbook contracts get exact token and NFT commitments even under `SIGHASH_SINGLE` without `SIGHASH_UTXOS`. Adding `SIGHASH_UTXOS` (`0x20`) additionally pins every co-spent input's raw UTXO whenever the signer needs to prevent unexpected DeFi inputs from attaching to the transaction. Only the rarely-used migration escape path carries the introspection CashTokens refusal rule stated under [`escape_builder`](#full-transaction-migration-escape-builder-escape_builder-118b-hyb-migx02).
+
 ## Double-Spend Proofs (`dsproof-beta` and Post-Quantum DSPs)
 
-In Bitcoin Cash's sighash algorithm, `OP_CHECKSIG` commits to `scriptCode` (`redeemScript`) rather than `scriptPubKey` unless `SIGHASH_UTXOS` (`0x20`) is set. Placing segment `[0]` (`<0xaa20> OP_ACTIVEBYTECODE OP_HASH256 <0x87> OP_CAT OP_CAT OP_INPUTINDEX OP_UTXOBYTECODE OP_EQUALVERIFY`) as the very first instruction of `prevout_0` enforces consensus-level `scriptCode`-to-`scriptPubKey` pinning for both branches (and works identically on CashTokens-bearing UTXOs because `OP_UTXOBYTECODE` strips any token prefix).
+In Bitcoin Cash's sighash algorithm, `OP_CHECKSIG` commits to `scriptCode` (`redeemScript`) rather than `scriptPubKey` unless `SIGHASH_UTXOS` (`0x20`) is set. Placing segment `[0]` (`<0xaa20> OP_ACTIVEBYTECODE OP_HASH256 <0x87> OP_CAT OP_CAT OP_INPUTINDEX OP_UTXOBYTECODE OP_EQUALVERIFY`) as the first instruction of `prevout_0` enforces consensus-level `scriptCode`-to-`scriptPubKey` pinning for both branches (including on CashTokens-bearing UTXOs, since `OP_UTXOBYTECODE` strips any token prefix).
 
-Mapping the wrapper directly onto the `dsproof-beta` specification[\[15\]](https://upgradespecs.bitcoincashnode.org/dsproof/) yields a phased upgrade path across all conflict combinations—keeping proofs compact pre-quantum and extending cleanly to PQ signatures once required:
+Mapping the wrapper onto `dsproof-beta`[\[15\]](https://upgradespecs.bitcoincashnode.org/dsproof/) yields a phased upgrade path across all conflict types—keeping proofs compact pre-quantum and extending cleanly to PQ signatures once required:
 
 | Conflict Type | Wire Payload | Validator Checks |
 | --- | --- | --- |
 | Hybrid vs Hybrid (pre-quantum, no SIGHASH_UTXOS) | Exact dsproof-beta format (0 extra bytes: 108B spender header + 65B secp_sig \|\| ht sliced from compound_sig) | Fetch 317B redeemScript and 66B compound_pk from mempool tx; verify P2SH32(HASH256(redeemScript)) == txOut.scriptPubKey, canonical wrapper template, HASH256(compound_pk) == param_compound_pk_hash, both Schnorr sigs over scriptCode = redeemScript, and secp_sig_1 != secp_sig_2 |
 | Hybrid vs Hybrid (post-quantum or SIGHASH_UTXOS) | DSP v2 extension: add hashUtxos (32B when ht & 0x20) + pq_sig (7,856B) per spender | Verify both Schnorr and PQ legs and require pq_sig_1 != pq_sig_2 (or M_1 != M_2 for non-SUF-CMA PQ plug-ins) |
-| Escape vs Escape (O(1) post-quantum) | DSP v2 escape spender: 84B wire header (4B ver, 4B locktime, 4B inIdx, 4B inCnt, 4B outCnt + 32B in_hash + 32B out_hash; ver and locktime expanded to LE5) + esc_sig (7,856B), plus esc_pk (32B) if absent from mempool | Substitute UTXO (TxInPrevHash, TxInPrevIndex) into the 131B 'HYB-MIG\x02' preimage, verify HASH256(esc_pk) == param_esc_pk_hash and both esc_sigs, and require esc_sig_1 != esc_sig_2 (sorting by out_hash, then in_hash, then esc_sig) |
+| Escape vs Escape (O(1) post-quantum) | DSP v2 escape spender: 84B wire header (4B ver, 4B locktime, 4B inIdx, 4B inCnt, 4B outCnt + 32B in_hash + 32B out_hash; ver encoded as sign-magnitude LE5, locktime and TxInPrevIndex as unsigned LE5) + esc_sig (7,856B), plus esc_pk (32B) if absent from mempool | Substitute UTXO (TxInPrevHash, LE5(TxInPrevIndex)) into the 131B 'HYB-MIG\x02' preimage, verify HASH256(esc_pk) == param_esc_pk_hash and both esc_sigs, and require esc_sig_1 != esc_sig_2 (sorting by out_hash, then in_hash, then esc_sig) |
 | Hybrid vs Escape (cross-branch) | DSP v2 carrying one hybrid spender + one escape spender (plus whichever key is absent from mempool) | Both key hashes are committed in the same pinned 317B redeemScript and both digests bind the same UTXO outpoint |
 
 Two subtleties from `dsproof-beta` are worth highlighting:
 
-- **Phased pre-quantum to post-quantum DSPs and same-message TXID alerts:** Pre-quantum, hybrid conflicts need only the compact 65-byte `secp_sig || ht` payload (exact `dsproof-beta` wire size, zero PQ signature bloat on the P2P layer), where `secp_sig_1 != secp_sig_2` alerts both on true double-spends (`M_1 != M_2`) and on same-message TXID re-rolls (`M_1 == M_2`) that invalidate dependent unconfirmed children. Once DSP v2 adds PQ signatures for post-quantum security, requiring differing PQ signatures (`pq_sig_1 != pq_sig_2` or `esc_sig_1 != esc_sig_2`, with signature bytes as the canonical-sort tie-breaker when spender headers tie) prevents quantum bystanders from forging parent double-spend alarms via `secp_sig`-only malleation while *preserving* same-message child-invalidation alerts whenever the PQ key holder re-signs under a strongly unforgeable (SUF-CMA) scheme like SLH-DSA. Because both spenders' headers are present in the proof, wallets and RPCs can distinguish `M_1 != M_2` (true double-spend threatening parent outputs) from `M_1 == M_2` (TXID malleation threatening only dependent unconfirmed children); non-SUF-CMA PQ plug-ins must require differing digests (`M_1 != M_2` / `digest_1 != digest_2`).
-- **Stateless `redeemScript` reconstruction:** In `dsproof-beta`, the validating node already fetches `redeemScript` and the spent key from one conflicting transaction in `mempool.mapNextTx`. If a future mempool-free DSP wire format wishes to reconstruct the canonical 317B `redeemScript` from proof data alone (for fixed SLH-DSA-128s module hashes and `F = 800`), it only needs the two per-UTXO 32-byte key commitments (`compound_pk` + `esc_pk_hash` on a hybrid conflict, or `compound_pk_hash` + `esc_pk` on an escape conflict).
+- **Post-quantum forgery resistance with same-message TXID alerts:** In DSP v2, requiring differing PQ signatures (`pq_sig_1 != pq_sig_2` or `esc_sig_1 != esc_sig_2`, using signature bytes as the canonical-sort tie-breaker when headers tie) prevents quantum bystanders from forging double-spend alarms via `secp_sig`-only malleation, while preserving same-message (`M_1 == M_2`) child-invalidation alerts whenever the key holder re-signs under a strongly unforgeable (SUF-CMA) scheme like SLH-DSA. Because both spenders' headers are present, wallets and RPCs can distinguish `M_1 != M_2` (true double-spend) from `M_1 == M_2` (TXID malleation threatening only dependent unconfirmed children); non-SUF-CMA PQ plug-ins must require differing digests (`M_1 != M_2` / `digest_1 != digest_2`).
+- **Stateless `redeemScript` reconstruction:** In `dsproof-beta`, the validating node fetches `redeemScript` and the spent key from one conflicting transaction in `mempool.mapNextTx`. A future mempool-free DSP wire format reconstructing the canonical 317B `redeemScript` (for fixed SLH-DSA-128s module hashes and `F = 800`) needs only the two per-UTXO 32-byte key commitments (`compound_pk` + `esc_pk_hash` on a hybrid conflict, or `compound_pk_hash` + `esc_pk` on an escape conflict).
 
 ## Operational Boundaries and VM Resource Budgets
 
 Under `BCH_2026_05` consensus and standard relay rules, every spending input is bounded by a 10,000-byte unlocking bytecode cap, a 10,000-byte stack element cap, and length-scaled budgets driven by `L = len(unlockingBytecode)`.
-
-### Unlocking Bytecode Breakdown (SLH-DSA-128s Instantiation, `F = 800`)
-
-| Component | Hybrid Spend (`<1>`) | Escape Spend (`<0>`) | Encoding |
-| --- | --- | --- | --- |
-| Signature push | 7,925B | 7,859B | OP_PUSHDATA2 (3B) + 7,922B compound_sig / 7,856B esc_sig |
-| Message / digest push | 33B | 33B | Direct push 0x20 (1B) + 32B mid / esc_msg_hash |
-| Public key push | 67B | 33B | Direct push 0x42 (1B) + 66B compound_pk / 0x20 + 32B esc_pk |
-| PQ CDS body push | 616B | 616B | OP_PUSHDATA2 (3B) + 613B slhdsa_cds_body |
-| escape_builder push | 0B | 120B | OP_PUSHDATA1 (2B) + 118B escape_builder |
-| Filler push | 803B | 803B | OP_PUSHDATA2 (3B) + 800 zero bytes |
-| Branch selector | 1B | 1B | OP_1 (0x51) / OP_0 (0x00) |
-| redeemScript push | 320B | 320B | OP_PUSHDATA2 (3B) + 317B prevout_0 |
-| Total unlockingBytecode L | 9,765B (235B spare) | 9,785B (215B spare) | Under 10,000B standard & consensus ceiling |
 
 ### VM Budget Profile (`BCH_2026_05` Standard Relay)
 
@@ -281,11 +260,11 @@ Under `BCH_2026_05` consensus and standard relay rules, every spending input is 
 | opCost | (L + 41) * 800 | ~7.00M avg / 7,844,800 | ~6.98M avg / 7,860,800 | 7,175,860 / 7,013,188 |
 | hashDigestIterations | floor((L + 41) / 2) | ~4,355 avg / 4,903 | ~4,364 avg / 4,913 | 4,575 / 4,466 |
 
-*(Under CHIP-2021-05, `floor((L + 41) / 2)` and `192` `opCost` per hash iteration are the **standard relay** limits; block consensus relaxes these to `floor((L + 41) * 7 / 2)` hash iterations and `64` `opCost` per hash iteration, while keeping the `(L + 41) * 800` `opCost` ceiling.)*
+*(Under `CHIP-2021-05: Targeted Virtual Machine Limits`, `floor((L + 41) / 2)` and `192` `opCost` per hash iteration are the **standard relay** limits; block consensus relaxes these to `floor((L + 41) * 7 / 2)` hash iterations and `64` `opCost` per hash iteration, while keeping the `(L + 41) * 800` `opCost` ceiling.)*
 
 ### Hash-Iteration Accounting and the 800-Byte Filler
 
-Under CHIP-2021-05[\[4\]](https://github.com/bitjson/bch-vm-limits/), a single-round SHA-256 call over `b` bytes consumes `1 + floor((b + 8) / 64)` compression iterations; double-hash operations (`OP_HASH256` and `OP_CHECKSIGVERIFY`) add `+1` for the final 32-byte pass. Keeping `prevout_0` at 317B keeps `P2SH32` + `[0]` to **14 iterations** and `OP_CHECKSIGVERIFY` to **10 iterations** (with `SIGHASH_UTXOS`), easily offsetting MAST lazy-load hashing (`10` for `slhdsa_cds_body`, `3` for `compound_pk`):
+Under `CHIP-2021-05: Targeted Virtual Machine Limits`[\[4\]](https://github.com/bitjson/bch-vm-limits/), a single-round SHA-256 call over `b` bytes consumes `1 + floor((b + 8) / 64)` compression iterations; double-hash operations (`OP_HASH256` and `OP_CHECKSIGVERIFY`) add `+1` for the final 32-byte pass. Keeping `prevout_0` at 317B keeps `P2SH32` + `[0]` to **14 iterations** and `OP_CHECKSIGVERIFY` to **10 iterations** (with `SIGHASH_UTXOS`), easily offsetting MAST lazy-load hashing (`10` for `slhdsa_cds_body`, `3` for `compound_pk`):
 
 - **Hybrid fixed work (`615` iterations with `SIGHASH_UTXOS`, `614` without):**
     - `P2SH32` + `[0]` self-pinning (`317B` double-hashed twice): **14**
@@ -312,7 +291,7 @@ Every module is audited once and reused without editing its internals.
 Start from [templates/hybrid-schnorr-pq-wrapper.template.json](templates/hybrid-schnorr-pq-wrapper.template.json) (`305B` blank `prevout_0`):
 
 1. Set `param_pq_scheme_tag_1b` to the CHIP-2026-06 1-byte scheme ID.
-2. Drop any `(3 -> 1)` strict-`NULLFAIL` PQ verifier into `plugin_main_pq_cds_body` and `plugin_esc_pq_cds_body` (they may be identical or belong to completely independent PQ families—for example, SLH-DSA-SHA2-128s on the primary path and LMS/XMSS or a future lattice verifier on the escape path).
+2. Drop any `(3 -> 1)` strict-`NULLFAIL` PQ verifier into `plugin_main_pq_cds_body` and `plugin_esc_pq_cds_body` (identical or independent PQ families—e.g., SLH-DSA-SHA2-128s on the primary path and LMS/XMSS or a future lattice verifier on the escape path).
 3. Uncomment `main_filler_*` / `esc_filler_*` only for branches whose PQ verifier exceeds `hashDigestIterations` or `opCost` without padding; leave them commented out for lighter PQ schemes to save 6 bytes per branch in `prevout_0` and zero unlocking bloat.
 
 ### Pattern 2: Prepending Guards and Sighash Gating via `OP_OVER`
@@ -340,23 +319,21 @@ Size ceiling:  B_code + B_args + F <= 1,035  (hybrid)  or  <= 1,015  (escape)
 
 Contracts that do not need the two-branch wrapper can compose the building blocks directly:
 
-- **Inline 1-shot hybrid verifier (`verifier_body`, 670B, `SHA256 = 0x2f90d80d...1b24`):** `<0x08> || hybrid_prefix || slhdsa_cds_body`, taking `[compound_sig, mid, compound_pk] -> [valid]` with strict `NULLFAIL`.
+- **Inline 1-shot hybrid verifier (`verifier_body`, 670B, `SHA256 = 0x2f90d80d...1b24`):** `<0x08> || hybrid_prefix || slhdsa_cds_body`, taking `[compound_sig, mid, compound_pk] -> [valid]` with strict `NULLFAIL`. Keep `hybrid_prefix` / `verifier_body` **inline** (outside `OP_INVOKE`) whenever the host contract relies on `OP_CHECKSIGVERIFY` committing to the outer `redeemScript` as `scriptCode` (under `CHIP-2025-05: Function Definition and Invocation Operations`, `OP_CHECKSIGVERIFY` inside `OP_INVOKE` commits to the invoked function body as `activeBytecode`).
 - **Standalone pure SLH-DSA `OP_CHECKDATASIG` (`slhdsa_cds_body`, 613B, `SHA256 = 0x8ecc835c...5b37`):** Zero `secp256k1`, `OP_CHECKSIG`, or introspection opcodes; verifies arbitrary stack messages up to 9,950 bytes (bounded by unlocking size if pushed from `input_0`) for post-quantum oracles and pure-PQ covenants.
 - **Zero-init empty-sig soft-fail and future multi-call contracts:** Because 1-shot `slhdsa_cds_body` runs `slhdsa_init` (294B) before `slhdsa_cds_core` (319B) checks `OP_SIZE`, passing `""` into 1-shot `slhdsa_cds_body` still pays table-init `opCost` and registers `0x534c4800..0x534c4811`. Multi-branch contracts wanting cheap `""` soft-fail—or future multi-signature inputs if a later upgrade raises the 10,000-byte input ceiling—should either branch on a selector first (as `prevout_0` does) or invoke `slhdsa_init` (`0x76894a2a...0ee7`) once and call `slhdsa_cds_core` (`0xd4236ef4...1663`) repeatedly.
 
 ## Role in Post-Quantum Migration (CHIP-2026-12)
 
-Draft CHIP-2026-12 (*Quantum-Resistant Bitcoin Cash: A Challenge-Based Transition Protocol*[\[14\]](https://gitlab.com/0353F40E/pqcm)) explores a future deprecation of standalone `secp256k1` `OP_CHECKSIG` calls across P2S/P2SH scripts once native CHIP-2026-06 compound keys are active.
+Draft `CHIP-2026-12: Quantum-Resistant Bitcoin Cash: A Challenge-Based Transition Protocol`[\[14\]](https://gitlab.com/0353F40E/pqcm) explores a future deprecation of standalone `secp256k1` `OP_CHECKSIG` calls across P2S/P2SH scripts once native CHIP-2026-06 compound keys are active. This wrapper needs no consensus carve-out under such a transition:
 
-This wrapper requires no consensus carve-out under such a transition:
-
-- **Deprecation-proof proactive vaults today:** During an escape spend (`<0>`), `hybrid_prefix` sits inside the unexecuted `OP_IF` branch and **zero `OP_CHECKSIG` opcodes execute** (`sigChecks = 0`). Funds locked to this `P2SH32` vault today enjoy full CHIP-2026-06 hybrid security right now and remain unconditionally spendable via the hidden pure-PQ escape path even after an execution-time deprecation of standalone `secp256k1` `OP_CHECKSIG`.
-- **Cryptanalysis fallback:** Because the escape branch commits to an independent `param_esc_pk_hash` and `param_esc_cds_hash`, long-horizon cold vaults can pair SLH-DSA-SHA2-128s on the hybrid path with a distinct secret key (or independent PQ family) on the escape path.
-- **Note on draft CHIP-2026-12 Path B Transaction Appendix:** Proactive vaults using this wrapper do not need Path B at all because they are already post-quantum and deprecation-immune. Users separately authoring Path B Transaction Appendix targets—which currently forbid `OP_INPUTINDEX`—can wrap the audited `slhdsa_cds_body` (613B, zero `OP_CHECKSIG` and zero `OP_INPUTINDEX`) in an index-pinned covenant if needed.
+- **Deprecation-proof proactive vaults today:** During an escape spend (`<0>`), `hybrid_prefix` sits inside the unexecuted `OP_IF` branch and **zero `OP_CHECKSIG` opcodes execute** (`sigChecks = 0`), keeping funds unconditionally spendable even after execution-time deprecation of standalone `secp256k1` `OP_CHECKSIG`.
+- **Cryptanalysis fallback:** Because the escape branch commits to an independent `param_esc_pk_hash` and `param_esc_cds_hash`, cold vaults can pair SLH-DSA-SHA2-128s on the hybrid path with a distinct secret key or independent PQ family on the escape path.
+- **Note on draft CHIP-2026-12 Path B Transaction Appendix:** Proactive vaults using this wrapper do not need Path B. Users separately authoring Path B Transaction Appendix targets—which currently forbid `OP_INPUTINDEX`—can wrap the audited `slhdsa_cds_body` (613B, zero `OP_CHECKSIG` and zero `OP_INPUTINDEX`) in an index-pinned covenant if needed.
 
 ## Security Analysis
 
-The formal cryptographic proof of CS + CDS binding appears in Appendix A.
+The formal cryptographic proof of CS + CDS binding appears in [Appendix A](#appendix-a--cryptographic-soundness-proof-for-cs--cds-binding).
 
 | Vector | Bound |
 | --- | --- |
@@ -375,7 +352,7 @@ The formal cryptographic proof of CS + CDS binding appears in Appendix A.
 
 ### Malleability Boundaries
 
-For any classical third party without `secp_sk` or `esc_sk`, both unlocking paths are non-malleable: BCH Schnorr is non-malleable; the branch selector is restricted to `{0x00, 0x01}`; `redeemScript`, `compound_pk`, `esc_pk`, `main_cds_body`, `esc_cds_body`, and `escape_builder` are 256-bit hash-committed; `filler` is verified byte-for-byte under `MINIMALDATA`; `mid` and `esc_msg_hash` are canonical 32 bytes pinned by verification; strict `NULLFAIL` rejects any non-empty invalid signature; and every byte of `slhdsa_sig` is consumed and verified. (On the escape branch, signers must follow the CashTokens obligation above—never co-spending a minting NFT or burning a mutable / empty-commitment immutable NFT alongside an FT-only output of the same category—to prevent third-party empty-NFT attachment onto that output.)
+Because every push on both paths is hash-committed, byte-pinned, or cryptographically verified (see table above), both unlocking scripts are non-malleable against any classical third party without `secp_sk` or `esc_sk` (provided escape signers follow the CashTokens refusal rule under [`escape_builder`](#full-transaction-migration-escape-builder-escape_builder-118b-hyb-migx02) to prevent third-party empty-NFT attachment).
 
 A party possessing `secp_sk`—including a quantum adversary that derives `d` from a revealed `secp_pk` while a hybrid spend sits in the mempool—can substitute another valid 64-byte Schnorr signature on the *exact same* digest `M`, mutating TXID without altering any transaction effect (identical to CHIP-2026-06 v0.2). Protocols chaining unconfirmed children off a quantum-exposed spend should account for TXID malleability or wait for confirmation.
 
@@ -383,13 +360,13 @@ A party possessing `secp_sk`—including a quantum adversary that derives `d` fr
 
 - **Per-input spend size (9,765B hybrid / 9,785B escape with SLH-DSA-128s).** Each spending input consumes nearly the entire 10,000-byte unlocking budget. Standard BCH transactions (`MAX_STANDARD_TX_SIZE = 100 KB`) carry at most 10 SLH-DSA inputs per consolidation transaction.
 - **Tail VM-limit retry probability (<0.05%).** Wallets must evaluate completed spends locally against `BCH_2026_05` VM limits and re-sign with fresh `opt_rand` in the rare case a signature exceeds `hashDigestIterations` (or `opCost` in heavy custom covenants).
-- **DSProof relay requires node policy adoption.** Segment `[0]` and `escape_builder`'s explicit current outpoint provide full consensus-level binding, but current mainnet nodes only generate and relay DSPs for P2PKH outputs until node policy recognizes the canonical `P2SH32` wrapper template (initially via compact Schnorr-only `dsproof-beta` payloads, and later via DSP v2 with PQ signatures).
-- **Escape CashTokens introspection ambiguity.** As noted under `escape_builder`, CHIP-2022-02 introspection cannot distinguish `(FT > 0, no NFT)` from `(FT > 0, empty-commitment immutable NFT)` on the same output; escape signers must split those across outputs and avoid co-spending a minting NFT or burning a mutable / empty-commitment immutable NFT alongside an FT-only output of the same category.
+- **DSProof relay requires node policy adoption.** Segment `[0]` and `escape_builder`'s explicit current outpoint provide consensus-level binding, but mainnet nodes only generate and relay DSPs for P2PKH outputs until node policy recognizes the canonical `P2SH32` wrapper template.
+- **Escape CashTokens introspection ambiguity.** Applies only to the rarely-used escape path (`escape_builder`); escape signers must enforce the transaction-wide CashTokens refusal rule under [`escape_builder`](#full-transaction-migration-escape-builder-escape_builder-118b-hyb-migx02).
 - **Signing latency.** FIPS 205 SLH-DSA-SHA2-128s signing takes ~0.6 s in portable C (multi-second on mobile/hardware signers), best suited to vaults, cold storage, and high-value covenants.
 
 ## Conclusion
 
-This specification turns pure-Script post-quantum verification on Bitcoin Cash into a universal, deprecation-proof custody standard deployable on `BCH_2026_05` today. By combining a 317-byte `P2SH32` self-pinning router, strict `{0, 1}` branch selection, `P2PKH32` key commitments, MAST lazy loading (`OP_DEFINE`), a scheme-agnostic 56-byte `hybrid_prefix`, a 118-byte hidden `'HYB-MIG\x02'` full-transaction escape builder, and a factored `(3 -> 1)` FIPS 205 Pure SLH-DSA-SHA2-128s plug-in (`slhdsa_init` + `slhdsa_cds_core`), the wrapper achieves exact CHIP-2026-06 v0.2 hybrid wire parity, O(1) post-quantum escape DSProof readiness, provable 128-bit QROM binding soundness, and full immunity to future standalone `secp256k1` deprecation—verified live on mainnet across both spending paths.
+This specification provides a universal, deprecation-proof post-quantum custody wrapper deployable on `BCH_2026_05` today with no consensus changes. By combining a compact self-pinning `P2SH32` router, MAST lazy loading, a scheme-agnostic hybrid Schnorr adapter, a hidden zero-`OP_CHECKSIG` migration escape, and a factored FIPS 205 Pure SLH-DSA-SHA2-128s plug-in, it delivers exact CHIP-2026-06 v0.2 hybrid wire parity, broad sighash and multi-input contract composability, O(1) post-quantum escape DSProof readiness, and provable 128-bit QROM binding soundness—verified live on mainnet across both spend paths.
 
 ## Appendix A — Cryptographic Soundness Proof for CS + CDS Binding
 
@@ -479,22 +456,22 @@ Spending a `P2SH32` output locked to the wrapper on an unauthorized transaction 
     4. Produce a 7,856-byte FIPS 205 Pure SLH-DSA-SHA2-128s signature `slhdsa_sig` over `M` (`ctx = ""`).
     5. Pack `compound_sig = 0x40 || secp_sig || slhdsa_sig || ht` and push `[compound_sig, mid, compound_pk, slhdsa_cds_body, filler(800 zero bytes), <1>]` in `input_0`.
 - **Escape signing pipeline (branch `<0>`):**
-    1. Verify the CashTokens obligation: split any ambiguous `FT + empty-commitment immutable NFT` across separate outputs, and neither co-spend a minting NFT of category `C` nor intentionally burn a mutable or empty-commitment immutable NFT of category `C` in an escape transaction that creates an FT-only output of category `C`.
-    2. Compute `esc_msg_hash` using the `'HYB-MIG\x02'` rolling-hash specification (`LE4` for `inIdx`, `inCnt`, `outCnt`; `LE5` for `ver`, `locktime`, `vout`, `seq`; `LE8` for satoshi and FT values).
+    1. Enforce the transaction-wide CashTokens refusal rule under [`escape_builder`](#full-transaction-migration-escape-builder-escape_builder-118b-hyb-migx02).
+    2. Compute `esc_msg_hash` using the `'HYB-MIG\x02'` rolling-hash specification (`LE4` for `inIdx`, `inCnt`, `outCnt`; sign-magnitude `LE5` for `ver`, `locktime`, `vout`, `seq`—with negative `int32` `nVersion` encoded as `LE4(|nVersion|) || 0x80`; `LE8` for satoshi and FT values).
     3. Produce `esc_sig` over `esc_msg_hash` using the escape PQ secret key (`ctx = ""` for Pure SLH-DSA-SHA2-128s).
     4. Push `[esc_sig, esc_msg_hash, esc_pk, esc_cds_body, escape_builder, filler(800 zero bytes), <0>]` in `input_0_escape`.
 - **Local VM evaluation and tail retry.** Evaluate the completed unlocking script locally against `BCH_2026_05` standard relay limits before broadcasting. If `hashDigestIterations` exceeds `floor((L + 41) / 2)` or `opCost` exceeds `(L + 41) * 800` (<0.05% of SLH-DSA spends at `F = 800`), re-sign the PQ leg with fresh `opt_rand` (hedged signing) without modifying the transaction.
 - **Watch-only and published hybrid vectors.** When exporting watch-only templates or publishing hybrid spend vectors, replace `param_esc_pk_hash` with a literal 32-byte hash push so `param_esc_pq_pk` remains hidden.
-- **Sighash discipline.** Because the unmodified hybrid branch accepts all valid BCH sighash flags, wallets must enforce their own signing policy (normally `SIGHASH_ALL | SIGHASH_FORKID | SIGHASH_UTXOS`, `0x61`), and covenants requiring a pinned flag should prepend Pattern 2's 8-byte `OP_OVER` guard.
+- **Sighash discipline.** Because the unmodified hybrid branch accepts all valid BCH sighash flags, wallets must enforce their own signing policy (normally `SIGHASH_ALL | SIGHASH_FORKID | SIGHASH_UTXOS`, `0x61`, to pin co-spent inputs; note that unmodified pre-quantum `dsproof-beta` payloads require `0x41` without `SIGHASH_UTXOS`, whereas `0x61` uses DSP v2's `hashUtxos` extension), and covenants requiring a pinned flag should prepend Pattern 2's 8-byte `OP_OVER` guard.
 
 ## Revisions
 
 **Revision 3.0**
 - Introduced the universal, scheme-agnostic `317`-byte `P2SH32` wrapper (`305` bytes blank) with strict `{0, 1}` branch routing (`OP_DUP OP_SIZE OP_EQUALVERIFY OP_IF`), `P2PKH32` (`OP_HASH256`) key authentication, and MAST lazy loading (`'HYB-CDS'`, `'ESC-BLD'`, `'ESC-CDS'`) on both branches.
-- Added the hidden 118-byte `'HYB-MIG\x02'` full-transaction migration escape builder (`SHA256 = 0x6c7e005a...31ba`) with zero `OP_CHECKSIG` calls (surviving standalone `secp256k1` deprecation under draft CHIP-2026-12 and primary-PQ cryptanalysis) and explicit `curr_txhash || LE5(curr_vout)` for O(1) post-quantum escape DSProofs.
-- Generalized `hybrid_prefix` (`56B`, `SHA256 = 0x17ebc58c...002a`) to take any 1-byte CHIP-2026-06 PQ scheme tag and enforce `len(pq_sig) >= 1` under strict `NULLFAIL` without hardcoding PQ lengths.
-- Factored the SLH-DSA plug-in into stack-neutral `slhdsa_init` (`294B`, `SHA256 = 0x76894a2a...0ee7`) and reusable `(3 -> 1)` `slhdsa_cds_core` (`319B`, `SHA256 = 0xd4236ef4...1663`), removing `v2`'s `init` boolean completely (`slhdsa_cds_body` = `613B`, `SHA256 = 0x8ecc835c...5b37`; inline `verifier_body` = `670B`, `SHA256 = 0x2f90d80d...1b24`).
-- Reduced filler from 1,024B to 800B while increasing WOTS+ hash margin (`4,288` vs `4,272` iterations), added dedicated per-template `.check.mjs` verifiers and a blank wrapper template, and verified both spend paths on mainnet ([Hybrid TX `aebd17ed...7732`](https://bchexplorer.cash/tx/aebd17ed98e54d0175371052c1798bf49a47f300d8d4ae5be00a6949c5987732) and [Escape TX `265b690d...4535`](https://bchexplorer.cash/tx/265b690d764ea3ce0a16fd1600335a160d45468b3359b1f982993cdf03e44535)).
+- Added the hidden 118-byte `'HYB-MIG\x02'` full-transaction migration escape builder with zero `OP_CHECKSIG` calls (surviving standalone `secp256k1` deprecation under draft `CHIP-2026-12: Quantum-Resistant Bitcoin Cash: A Challenge-Based Transition Protocol` and primary-PQ cryptanalysis) and explicit `curr_txhash || LE5(curr_vout)` for O(1) post-quantum escape DSProofs.
+- Generalized `hybrid_prefix` (`56B`) to take any 1-byte CHIP-2026-06 PQ scheme tag and enforce `len(pq_sig) >= 1` under strict `NULLFAIL` without hardcoding PQ lengths.
+- Factored the SLH-DSA plug-in into stack-neutral `slhdsa_init` (`294B`) and reusable `(3 -> 1)` `slhdsa_cds_core` (`319B`), removing `v2`'s `init` boolean (`slhdsa_cds_body` = `613B`; inline `verifier_body` = `670B`; digests in [Canonical Module Registry](#canonical-module-registry)).
+- Reduced filler from 1,024B to 800B while increasing WOTS+ hash margin (`4,288` vs `4,272` iterations), added per-template `.check.mjs` verifiers and a blank wrapper template, and verified both spend paths on mainnet ([Hybrid TX `aebd17ed...7732`](https://bchexplorer.cash/tx/aebd17ed98e54d0175371052c1798bf49a47f300d8d4ae5be00a6949c5987732) and [Escape TX `265b690d...4535`](https://bchexplorer.cash/tx/265b690d764ea3ce0a16fd1600335a160d45468b3359b1f982993cdf03e44535)).
 
 **Revision 2.0**
 - Factored `verifier_body` (`676B`, `SHA256 = 0xf6cf2294...c8e0`) into `hybrid_prefix` (`61B`) + standalone-reusable `slhdsa_cds_body` (`615B`, `SHA256 = 0xbc31404b...b9a7`), with mainnet spend vector [`v2` TX `db797e72...4da9`](https://bchexplorer.cash/tx/db797e723472476bbc642efdba088bb3d2039f4f84f9aba79d67e363f2474da9).
@@ -515,7 +492,7 @@ Spending a `P2SH32` output locked to the wrapper on an unauthorized transaction 
 
 ## Acknowledgments
 
-This work builds directly on `mainnet_pat`'s pioneering first mainnet SPHINCS+ verifier for Bitcoin Cash—which proved that FIPS 205 verification fits inside `BCH_2026_05` Script—and on CHIP-2026-06's compound wire format and scheme analysis. Thanks to the Bitcoin Cash VM upgrade authors for targeted VM limits, BigInt arithmetic, bounded loops, functions, bitwise operations, and P2S standardness, without which pure-Script post-quantum verification would remain impossible.
+This work builds directly on `mainnet_pat`'s pioneering first mainnet SPHINCS+ verifier for Bitcoin Cash—which proved that FIPS 205 verification fits inside `BCH_2026_05` Script—and on `CHIP-2026-06: Post-Quantum and Hybrid Signatures`'s compound wire format and scheme analysis. Thanks to the Bitcoin Cash VM upgrade authors for targeted VM limits, BigInt arithmetic, bounded loops, functions, bitwise operations, and P2S standardness, without which pure-Script post-quantum verification would remain impossible.
 
 ## References
 
@@ -532,5 +509,5 @@ This work builds directly on `mainnet_pat`'s pioneering first mainnet SPHINCS+ v
 11. Bitcoin Cash Specification: [HF-20180820: OP_CHECKDATASIG and OP_CHECKDATASIGVERIFY](https://documentation.cash/protocol/forks/op_checkdatasig.html) (2018)
 12. Bitcoin Cash Specification: [2019-05-15 Schnorr Signature Specification](https://documentation.cash/protocol/forks/2019-05-15-schnorr.html) (2019)
 13. Dreyzehner, J.: [CHIP-2022-02: CashTokens (incl. P2SH32)](https://cashtokens.org/docs/spec/chip) (2023)
-14. bitcoincashautist: [CHIP-2026-12: Quantum-Resistant Bitcoin Cash (A Challenge-Based Transition Protocol)](https://gitlab.com/0353F40E/pqcm) (2026)
+14. bitcoincashautist: [CHIP-2026-12: Quantum-Resistant Bitcoin Cash: A Challenge-Based Transition Protocol](https://gitlab.com/0353F40E/pqcm) (2026)
 15. Zander, T., imaginary_username: [Double Spend Proofs (`dsproof-beta`)](https://upgradespecs.bitcoincashnode.org/dsproof/) (2020)
