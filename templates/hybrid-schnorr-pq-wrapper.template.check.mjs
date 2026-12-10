@@ -3,6 +3,7 @@
 // Usage: node templates/hybrid-schnorr-pq-wrapper.template.check.mjs
 import { readFileSync } from 'node:fs';
 import * as libauth from '@bitauth/libauth';
+import { fingerprintBytecode } from './lib/bytecode-fingerprint.mjs';
 
 const TEMPLATE_URL = new URL(
   './hybrid-schnorr-pq-wrapper.template.json',
@@ -45,6 +46,7 @@ const hex = libauth.binToHex;
 const sha256Hex = (b) => '0x' + hex(libauth.sha256.hash(b));
 
 const redeem = compile('_redeem');
+const redeemFp = fingerprintBytecode(redeem);
 const verifierBody = compile('verifier_body');
 const pqTag = compile('param_pq_scheme_tag_1b');
 
@@ -83,6 +85,7 @@ console.log({
   ok,
   redeemLen: redeem.length,
   redeemSha256: sha256Hex(redeem),
+  redeemFingerprint: '0x' + redeemFp.fingerprint,
   structure,
   modules,
 });

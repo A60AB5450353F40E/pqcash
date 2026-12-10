@@ -4,6 +4,7 @@
 // Usage: node templates/hybrid-schnorr-slhdsa-128s.mainnet.check.mjs
 import { readFileSync } from 'node:fs';
 import * as libauth from '@bitauth/libauth';
+import { fingerprintBytecode } from './lib/bytecode-fingerprint.mjs';
 
 const TEMPLATE_URL = new URL(
   './hybrid-schnorr-slhdsa-128s.mainnet.json',
@@ -157,10 +158,13 @@ const ok =
   scenarios.hybrid.verified === true &&
   scenarios.escape.verified === true;
 
+const redeemFp = fingerprintBytecode(compiled._redeem);
+
 console.log({
   ok,
   redeemLen: compiled._redeem.length,
   p2sh32Hash256: sha256Hex(libauth.sha256.hash(compiled._redeem)),
+  redeemFingerprint: '0x' + redeemFp.fingerprint,
   structure,
   helpers,
   modules,
