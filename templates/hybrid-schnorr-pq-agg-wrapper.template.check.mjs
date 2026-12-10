@@ -14,23 +14,26 @@ const PREAMBLE_HEX = {
   p2sh20: '02a914c1a901877e7ec0c788', // [0] 12B P2SH20 self-pinning (sole-owner vaults only)
 };
 
-// Run once to print compiled digests, then replace placeholders to lock canonical SHA-256 hashes.
 const PINNED = {
   hybrid_cds_prefix: {
     len: 41,
-    sha256: '0x<pin-from-first-run>',
+    sha256:
+      '0x5da887c5d173d7d373eac3d8d29cc1e968495ab299066b0723626c183350a643',
   },
   s16_init: {
     len: 81,
-    sha256: '0x<pin-from-first-run>',
+    sha256:
+      '0xe667211bf8afbb9a6e11191de57e30a7834fd2731296aaa9bc304c1fc287e078',
   },
   tx_builder_core: {
-    len: 252,
-    sha256: '0x<pin-from-first-run>',
+    len: 269,
+    sha256:
+      '0x558f29c75afd3a5951fa84fd871a69f28fe19f259e3467c686e1f13e54a73aa1',
   },
   tx_builder: {
-    len: 333,
-    sha256: '0x<pin-from-first-run>',
+    len: 350,
+    sha256:
+      '0x9a88fe692c50b3444cf6000131658636b329308f3a68d132c173524aa7da5558',
   },
 };
 
