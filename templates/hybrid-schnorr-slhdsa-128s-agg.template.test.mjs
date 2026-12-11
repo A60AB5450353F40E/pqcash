@@ -1,6 +1,6 @@
-// Comprehensive BCH_2026_05 VM test suite and multi-input fan-in opCost benchmark for the aggregating wrapper.
-// Uses real prevout_0, tx_builder, SHA256-S16, and real 64B BCH Schnorr OP_CHECKDATASIGVERIFY with a
-// deterministic strict-NULLFAIL mock PQ plug-in (zero external PQ dependencies).
+// Comprehensive BCH_2026_05 VM test suite and multi-input fan-in opCost benchmark for the aggregating vault.
+// Uses real prevout_0, tx_builder, hybrid_cds_prefix, and real 64B BCH Schnorr OP_CHECKDATASIGVERIFY
+// with a deterministic strict-NULLFAIL mock PQ plug-in (zero external PQ dependencies).
 // Prerequisites: npm i @bitauth/libauth@next
 // Usage: node templates/hybrid-schnorr-slhdsa-128s-agg.template.test.mjs
 import assert from 'node:assert/strict';
@@ -46,7 +46,7 @@ const num2bin = (value, len) => {
   return out;
 };
 
-// Minimal BCH ScriptNum encoding for non-negative integers
+// Minimal BCH ScriptNum encoding
 const encodeVmNum = (n) => {
   if (n === 0) return new Uint8Array();
   const neg = n < 0;
@@ -77,10 +77,7 @@ const pushBytes = (b) => {
 
 const pushNum = (n) => pushBytes(encodeVmNum(n));
 
-// Off-chain SHA256-S16 reference matching s16_stream / s16_finalize / s16_var
-const s16Var = (x) =>
-  concat(num2bin(BigInt(x.length), 4), x.length <= 982 ? x : sha256(x));
-
+// Off-chain SHA256-S16 reference (exact 1,015B full blocks || 0x00, finalized with LE8(len) || 0x01)
 const s16Hash = (ivNum, chunks) => {
   let state = num2bin(BigInt(ivNum), 32);
   let len = 0n;
@@ -99,25 +96,29 @@ const s16Hash = (ivNum, chunks) => {
   return sha256(concat(state, num2bin(len, 8), Uint8Array.of(0x01)));
 };
 
-const encodeTokenCategory = (token) => {
-  if (!token) return new Uint8Array();
+const pad33TokenCategory = (token) => {
   const cat = rev(token.category);
   const cap = token.nft?.capability;
   if (cap === 'mutable') return concat(cat, Uint8Array.of(0x01));
   if (cap === 'minting') return concat(cat, Uint8Array.of(0x02));
-  return cat;
+  return concat(cat, Uint8Array.of(0x00));
 };
 
+// Fixed-width prevout/output record: 41B BCH-only, 114B token-bearing
 const encodeTxOutRecord = (out) => {
-  const cat = encodeTokenCategory(out.token);
-  const tamt = out.token?.amount ?? 0n;
-  const comm = out.token?.nft?.commitment ?? new Uint8Array();
+  const bcHash = sha256(out.lockingBytecode);
+  if (!out.token) {
+    return concat(num2bin(out.valueSatoshis, 8), Uint8Array.of(0x00), bcHash);
+  }
+  const tamt = out.token.amount ?? 0n;
+  const comm = out.token.nft?.commitment ?? new Uint8Array();
   return concat(
     num2bin(out.valueSatoshis, 8),
+    Uint8Array.of(0x01),
     num2bin(tamt, 8),
-    s16Var(cat),
-    s16Var(comm),
-    s16Var(out.lockingBytecode),
+    pad33TokenCategory(out.token),
+    sha256(comm),
+    bcHash,
   );
 };
 
@@ -180,6 +181,38 @@ const mockPqSign = (pqPk, msg, totalLen = 32) =>
 const raw = JSON.parse(readFileSync(TEMPLATE_URL, 'utf8'));
 const vm = await libauth.createVirtualMachineBch2026();
 
+// Inspect exact canonical module byte sizes & SHA-256 digests from unmodified template
+const modSummary = (() => {
+  const compiler = libauth.walletTemplateToCompilerBCH({
+    ...raw,
+    scripts: { ...raw.scripts, _redeem: { script: raw.scripts.prevout_0.script } },
+  });
+  const compile = (id) => {
+    const r = compiler.generateBytecode({ scriptId: id, data: {} });
+    if (!r.success) throw new Error(`${id}: ${JSON.stringify(r.errors)}`);
+    return r.bytecode;
+  };
+  const ids = ['_redeem', 'tx_builder', 'hybrid_cds_prefix', 'verifier_body', 'slhdsa_cds_body'];
+  const out = {};
+  for (const id of ids) {
+    const b = compile(id);
+    out[id] = { len: b.length, sha256: '0x' + hex(sha256(b)) };
+  }
+  // Compute exact F_main / F_esc hitting L = 10,000B for SLH-DSA-128s
+  const redeemPush = pushBytes(compile('_redeem')).length;
+  const txBldPush = pushBytes(compile('tx_builder')).length;
+  const verPush = pushBytes(compile('verifier_body')).length;
+  const slhPush = pushBytes(compile('slhdsa_cds_body')).length;
+  const baseHybridNoFiller = 34 + (3 + 7921) + 67 + txBldPush + verPush + 1 + redeemPush;
+  const baseEscNoFiller = 34 + (3 + 7856) + 33 + txBldPush + slhPush + 1 + redeemPush;
+  out.exactL10kFillers = {
+    F_main: 10000 - baseHybridNoFiller - 3,
+    F_esc: 10000 - baseEscNoFiller - 3,
+  };
+  return out;
+})();
+console.log('Compiled Modules:', modSummary);
+
 const makeVault = (seedByte, { enableFillers = false, sigLen = 32 } = {}) => {
   const secpPriv = sha256(Uint8Array.of(0x11, seedByte));
   const secpPub = libauth.secp256k1.derivePublicKeyCompressed(secpPriv);
@@ -187,6 +220,9 @@ const makeVault = (seedByte, { enableFillers = false, sigLen = 32 } = {}) => {
   const pqPk = sha256(Uint8Array.of(0x22, seedByte));
   const escPk = sha256(Uint8Array.of(0x33, seedByte));
   const compoundPk = concat(secpPub, Uint8Array.of(0x08), pqPk);
+
+  const fMain = modSummary.exactL10kFillers.F_main;
+  const fEsc = modSummary.exactL10kFillers.F_esc;
 
   const patched = {
     ...raw,
@@ -197,7 +233,10 @@ const makeVault = (seedByte, { enableFillers = false, sigLen = 32 } = {}) => {
       plugin_main_pq_cds_body: { script: MOCK_PQ_CDS_SCRIPT },
       plugin_esc_pq_cds_body: { script: MOCK_PQ_CDS_SCRIPT },
       ...(enableFillers
-        ? {}
+        ? {
+            param_main_filler_size: { script: `<${fMain}>` },
+            param_esc_filler_size: { script: `<${fEsc}>` },
+          }
         : {
             main_filler_check: { script: '' },
             esc_filler_check: { script: '' },
@@ -213,14 +252,11 @@ const makeVault = (seedByte, { enableFillers = false, sigLen = 32 } = {}) => {
   };
   const redeem = compile('_redeem');
   const txBuilder = compile('tx_builder');
-  const mockBody = compile('plugin_main_pq_cds_body');
-  const lockingBytecode = concat(
-    unhex('aa20'),
-    hash256(redeem),
-    unhex('87'),
-  );
-  const mainFiller = enableFillers ? new Uint8Array(673) : null;
-  const escFiller = enableFillers ? new Uint8Array(772) : null;
+  const verifierBody = compile('verifier_body');
+  const mockBody = compile('plugin_esc_pq_cds_body');
+  const lockingBytecode = concat(unhex('aa20'), hash256(redeem), unhex('87'));
+  const mainFiller = enableFillers ? new Uint8Array(fMain) : null;
+  const escFiller = enableFillers ? new Uint8Array(fEsc) : null;
 
   const signHybrid = ({ tx, sourceOutputs, inputIndex, txFlags }) => {
     const digest = computeHybAggDigest({ tx, sourceOutputs, inputIndex, txFlags });
@@ -236,9 +272,9 @@ const makeVault = (seedByte, { enableFillers = false, sigLen = 32 } = {}) => {
       pushBytes(flagMsg),
       pushBytes(compoundSig),
       pushBytes(compoundPk),
-      pushBytes(mockBody),
-      ...(mainFiller ? [pushBytes(mainFiller)] : []),
       pushBytes(txBuilder),
+      pushBytes(verifierBody),
+      ...(mainFiller ? [pushBytes(mainFiller)] : []),
       pushNum(1),
       pushBytes(redeem),
     );
@@ -252,9 +288,9 @@ const makeVault = (seedByte, { enableFillers = false, sigLen = 32 } = {}) => {
       pushBytes(flagMsg),
       pushBytes(escSig),
       pushBytes(escPk),
+      pushBytes(txBuilder),
       pushBytes(mockBody),
       ...(escFiller ? [pushBytes(escFiller)] : []),
-      pushBytes(txBuilder),
       pushNum(0),
       pushBytes(redeem),
     );
@@ -271,6 +307,7 @@ const makeVault = (seedByte, { enableFillers = false, sigLen = 32 } = {}) => {
     compoundPk,
     redeem,
     txBuilder,
+    verifierBody,
     mockBody,
     lockingBytecode,
     mainFiller,
@@ -329,117 +366,12 @@ const p2shOut = (lockingBytecode, valueSatoshis = 100000n, token = undefined) =>
 });
 
 // ============================================================================
-// 1. Standalone SHA256-S16 Boundary & Partition-Invariance Tests
-// ============================================================================
-{
-  const compiler = libauth.walletTemplateToCompilerBCH(raw);
-  const compile = (id) =>
-    compiler.generateBytecode({ scriptId: id, data: {} }).bytecode;
-  const s16Init = compile('s16_init');
-
-  const runP2sh32 = (unlockPrefix, redeem) => {
-    const lock = concat(unhex('aa20'), hash256(redeem), unhex('87'));
-    const tx = {
-      version: 2,
-      locktime: 0,
-      inputs: [
-        {
-          ...makeInput(1),
-          unlockingBytecode: concat(unlockPrefix, pushBytes(redeem)),
-        },
-      ],
-      outputs: [p2shOut(unhex('6a080000000000000000'), 0n)], // >= 65B consensus min tx size
-    };
-    const sourceOutputs = [p2shOut(lock, 1000n)];
-    return vm.verify({ inputIndex: 0, sourceOutputs, transaction: tx });
-  };
-
-  // s16_var boundaries: 0, 981, 982, 983 (pushed via unlock) + exact 10,000B (generated in redeem)
-  for (const len of [0, 981, 982, 983]) {
-    const x = new Uint8Array(len).map((_, i) => (i * 37 + 13) & 0xff);
-    const expected = s16Var(x);
-    const unlock = concat(pushBytes(new Uint8Array()), pushBytes(x));
-    const redeem = concat(
-      s16Init,
-      pushBytes(unhex('53313602')),
-      Uint8Array.of(0x8a), // OP_INVOKE s16_var
-      pushBytes(expected),
-      Uint8Array.of(0x87), // OP_EQUAL
-    );
-    assert.equal(runP2sh32(unlock, redeem), true, `s16_var boundary len=${len}`);
-  }
-  {
-    const x10k = new Uint8Array(10000);
-    const expected = s16Var(x10k);
-    const redeem = concat(
-      Uint8Array.of(0x75), // OP_DROP (consume budget padding)
-      s16Init,
-      pushNum(0),
-      pushNum(0),
-      pushNum(10000),
-      Uint8Array.of(0x80), // OP_NUM2BIN -> 10,000 zero bytes
-      pushBytes(unhex('53313602')),
-      Uint8Array.of(0x8a), // OP_INVOKE s16_var
-      pushBytes(expected),
-      Uint8Array.of(0x87), // OP_EQUAL
-    );
-    assert.equal(
-      runP2sh32(pushBytes(new Uint8Array(300)), redeem),
-      true,
-      's16_var exact 10,000B',
-    );
-  }
-
-  // s16_stream boundaries & chunk partition invariance: 0, 981, 982, 983, 1964, 1965
-  for (const total of [0, 981, 982, 983, 1964, 1965]) {
-    const full = new Uint8Array(total).map((_, i) => (i * 73 + 5) & 0xff);
-    const expected = s16Hash(1, [full]);
-    const splits =
-      total === 0
-        ? [[]]
-        : [
-            [full],
-            [full.subarray(0, 1), full.subarray(1)],
-            [
-              full.subarray(0, Math.min(500, total)),
-              full.subarray(Math.min(500, total), Math.min(982, total)),
-              full.subarray(Math.min(982, total)),
-            ],
-          ];
-    for (const chunks of splits) {
-      let redeem = concat(s16Init, pushNum(0), pushBytes(num2bin(1n, 32)));
-      for (const c of chunks) {
-        redeem = concat(
-          redeem,
-          pushBytes(c),
-          pushBytes(unhex('53313600')),
-          Uint8Array.of(0x8a), // OP_INVOKE s16_stream
-        );
-      }
-      redeem = concat(
-        redeem,
-        pushBytes(unhex('53313601')),
-        Uint8Array.of(0x8a), // OP_INVOKE s16_finalize
-        pushBytes(expected),
-        Uint8Array.of(0x87), // OP_EQUAL
-      );
-      assert.equal(
-        runP2sh32(new Uint8Array(), redeem),
-        true,
-        `s16_stream total=${total} parts=${chunks.length}`,
-      );
-    }
-  }
-  console.log('PASS: SHA256-S16 boundary & partition-invariance tests');
-}
-
-// ============================================================================
-// 2. Positive Spend Vectors (Hybrid, Escape, Aggregation, Edge Cases)
+// 1. Positive Spend Vectors (Hybrid, Escape, Aggregation, Boundaries)
 // ============================================================================
 const vaultA = makeVault(1);
 const vaultB = makeVault(2);
 
-// 2a. 1-in/1-out tx_flags = 0x00 (Hybrid + Escape)
+// 1a. 1-in/1-out tx_flags = 0x00 (Hybrid + Escape)
 for (const mode of ['hybrid', 'escape']) {
   const tx = {
     version: 2,
@@ -452,10 +384,10 @@ for (const mode of ['hybrid', 'escape']) {
     mode === 'hybrid'
       ? vaultA.signHybrid({ tx, sourceOutputs, inputIndex: 0, txFlags: 0x00 })
       : vaultA.signEscape({ tx, sourceOutputs, inputIndex: 0, txFlags: 0x00 });
-  verifyAllInputs(tx, sourceOutputs);
+  verifyAllInputs(tx, sourceOutputs, `1a-${mode}`);
 }
 
-// 2b. Multi-input aggregation (Hybrid leader + Escape leader, non-zero leader index)
+// 1b. Multi-input aggregation (Hybrid leader + Escape leader, non-zero leader index)
 for (const mode of ['hybrid', 'escape']) {
   const tx = {
     version: 2,
@@ -473,10 +405,10 @@ for (const mode of ['hybrid', 'escape']) {
           : vaultA.signEscape({ tx, sourceOutputs, inputIndex: i, txFlags: 0x01 })
         : vaultA.unlockFollower(leaderIdx);
   }
-  verifyAllInputs(tx, sourceOutputs);
+  verifyAllInputs(tx, sourceOutputs, `1b-${mode}`);
 }
 
-// 2c. Multi-address batching (Vault A leader+followers + Vault B leader+followers in 1 TX)
+// 1c. Multi-address batching (Vault A leader+followers + Vault B leader+followers in 1 TX)
 {
   const tx = {
     version: 2,
@@ -496,10 +428,10 @@ for (const mode of ['hybrid', 'escape']) {
   tx.inputs[2].unlockingBytecode = vaultA.unlockFollower(0);
   tx.inputs[3].unlockingBytecode = vaultB.signEscape({ tx, sourceOutputs, inputIndex: 3, txFlags: 0x01 });
   tx.inputs[4].unlockingBytecode = vaultA.unlockFollower(0);
-  verifyAllInputs(tx, sourceOutputs);
+  verifyAllInputs(tx, sourceOutputs, '1c');
 }
 
-// 2d. Negative int32 nVersion (-1 = 0xffffffff and -2^31 = 0x80000000)
+// 1d. Negative int32 nVersion (-1 = 0xffffffff and -2^31 = 0x80000000)
 for (const ver of [0xffffffff, 0x80000000]) {
   const tx = {
     version: ver,
@@ -514,18 +446,19 @@ for (const ver of [0xffffffff, 0x80000000]) {
     inputIndex: 0,
     txFlags: 0x00,
   });
-  verifyEvalAllInputs(tx, sourceOutputs, '2d')
+  verifyEvalAllInputs(tx, sourceOutputs, '1d');
 }
 
-// 2e. Mixed BCH-only + CashTokens (FT, immutable NFT, mutable NFT, minting NFT) + 982B/983B bc
+// 1e. Mixed BCH-only + CashTokens (FT, immutable NFT, mutable NFT, minting NFT) + large bc
 {
   const cat1 = sha256(Uint8Array.of(0x01));
   const cat2 = sha256(Uint8Array.of(0x02));
   const cat3 = sha256(Uint8Array.of(0x03));
+  const cat4 = sha256(Uint8Array.of(0x04));
   const tx = {
     version: 2,
     locktime: 0,
-    inputs: [makeInput(50), makeInput(51), makeInput(52), makeInput(53)],
+    inputs: [makeInput(50), makeInput(51), makeInput(52), makeInput(53), makeInput(54)],
     outputs: [
       p2shOut(vaultB.lockingBytecode, 1000n, { amount: 500n, category: cat1 }),
       p2shOut(vaultB.lockingBytecode, 1000n, {
@@ -533,8 +466,12 @@ for (const ver of [0xffffffff, 0x80000000]) {
         category: cat2,
         nft: { capability: 'mutable', commitment: unhex('deadbeef') },
       }),
-      p2shOut(new Uint8Array(982).fill(0x51), 1000n), // exact <= 982B raw bc
-      p2shOut(new Uint8Array(983).fill(0x51), 1000n), // > 982B SHA256(bc)
+      p2shOut(vaultB.lockingBytecode, 1000n, {
+        amount: 0n,
+        category: cat4,
+        nft: { capability: 'none', commitment: unhex('01020304') },
+      }),
+      p2shOut(new Uint8Array(1000).fill(0x51), 1000n),
     ],
   };
   const sourceOutputs = [
@@ -550,16 +487,22 @@ for (const ver of [0xffffffff, 0x80000000]) {
       category: cat3,
       nft: { capability: 'minting', commitment: new Uint8Array() },
     }),
+    p2shOut(vaultA.lockingBytecode, 10000n, {
+      amount: 0n,
+      category: cat4,
+      nft: { capability: 'none', commitment: unhex('aabb') },
+    }),
   ];
   tx.inputs[0].unlockingBytecode = vaultA.signHybrid({ tx, sourceOutputs, inputIndex: 0, txFlags: 0x01 });
-  tx.inputs[1].unlockingBytecode = vaultA.unlockFollower(0);
-  tx.inputs[2].unlockingBytecode = vaultA.unlockFollower(0);
-  tx.inputs[3].unlockingBytecode = vaultA.unlockFollower(0);
-  verifyEvalAllInputs(tx, sourceOutputs, '2e')
+  for (let i = 1; i < 5; i++) tx.inputs[i].unlockingBytecode = vaultA.unlockFollower(0);
+  verifyEvalAllInputs(tx, sourceOutputs, '1e');
 }
 
-// 2f. Stream 1 1,014B boundary (23 inputs = 966B <= 982 vs 24 inputs = 1,008B > 982)
-for (const n of [23, 24]) {
+// 1f. SHA256-S16 1,014B block boundaries:
+//     Stream 1 (42B): 23*42=966 <= 982 vs 24*42=1,008 > 982
+//     Stream 2 (41B): 23*41=943 <= 982 vs 24*41=984 > 982
+//     Stream 3 (114B token): 8*114=912 <= 982 vs 9*114=1,026 > 982
+for (const n of [23, 24, 25]) {
   const tx = {
     version: 2,
     locktime: 0,
@@ -569,12 +512,28 @@ for (const n of [23, 24]) {
   const sourceOutputs = tx.inputs.map(() => p2shOut(vaultA.lockingBytecode, 1000n));
   tx.inputs[0].unlockingBytecode = vaultA.signHybrid({ tx, sourceOutputs, inputIndex: 0, txFlags: 0x01 });
   for (let i = 1; i < n; i++) tx.inputs[i].unlockingBytecode = vaultA.unlockFollower(0);
-  verifyAllInputs(tx, sourceOutputs);
+  verifyAllInputs(tx, sourceOutputs, `1f-in-${n}`);
 }
-console.log('PASS: all positive & boundary spend vectors');
+for (const m of [8, 9]) {
+  const cat = sha256(Uint8Array.of(0x55));
+  const tx = {
+    version: 2,
+    locktime: 0,
+    inputs: [makeInput(150 + m)],
+    outputs: Array.from({ length: m }, (_, j) =>
+      p2shOut(vaultB.lockingBytecode, 1000n, { amount: BigInt(j + 1), category: cat }),
+    ),
+  };
+  const sourceOutputs = [
+    p2shOut(vaultA.lockingBytecode, 100000n, { amount: 1000n, category: cat }),
+  ];
+  tx.inputs[0].unlockingBytecode = vaultA.signHybrid({ tx, sourceOutputs, inputIndex: 0, txFlags: 0x00 });
+  verifyAllInputs(tx, sourceOutputs, `1f-out-${m}`);
+}
+console.log('PASS: all positive & SHA256-S16 boundary spend vectors');
 
 // ============================================================================
-// 3. Adversarial Negative Vectors
+// 2. Adversarial Negative Vectors
 // ============================================================================
 const expectFail = (tx, sourceOutputs, idx, label) => {
   assert.equal(
@@ -589,7 +548,7 @@ const expectFail = (tx, sourceOutputs, idx, label) => {
   );
 };
 
-// 3a. Follower self-delegation (leader_idx == INPUTINDEX)
+// 2a. Follower self-delegation (leader_idx == INPUTINDEX)
 {
   const tx = { version: 2, locktime: 0, inputs: [makeInput(60)], outputs: [p2shOut(vaultB.lockingBytecode, 1000n)] };
   const src = [p2shOut(vaultA.lockingBytecode, 2000n)];
@@ -597,26 +556,30 @@ const expectFail = (tx, sourceOutputs, idx, label) => {
   expectFail(tx, src, 0, 'follower self-delegation');
 }
 
-// 3b. Follower with prepended 0x21 0x01... dummy push (CLEANSTACK)
+// 2b. Follower with prepended 0x21 0x01... dummy push (CLEANSTACK + >= 256B guard)
 {
   const tx = { version: 2, locktime: 0, inputs: [makeInput(61)], outputs: [p2shOut(vaultB.lockingBytecode, 1000n)] };
   const src = [p2shOut(vaultA.lockingBytecode, 2000n)];
   const dummy = concat(Uint8Array.of(0x01), new Uint8Array(32));
   tx.inputs[0].unlockingBytecode = concat(pushBytes(dummy), vaultA.unlockFollower(0));
+  assert.ok(
+    tx.inputs[0].unlockingBytecode.length >= 256,
+    'spoofed follower must be >= 256B even on blank 219B vault',
+  );
   expectFail(tx, src, 0, 'follower prepended 0x2101 CLEANSTACK');
 }
 
-// 3c. Follower pointing to tx_flags = 0x00 leader
+// 2c. Follower pointing to tx_flags = 0x00 leader
 {
   const tx = { version: 2, locktime: 0, inputs: [makeInput(62), makeInput(63)], outputs: [p2shOut(vaultB.lockingBytecode, 1000n)] };
   const src = [p2shOut(vaultA.lockingBytecode, 2000n), p2shOut(vaultA.lockingBytecode, 2000n)];
   tx.inputs[0].unlockingBytecode = vaultA.signHybrid({ tx, sourceOutputs: src, inputIndex: 0, txFlags: 0x00 });
   tx.inputs[1].unlockingBytecode = vaultA.unlockFollower(0);
-  assert.equal(evalInputPasses(tx, src, 0), true, '3c: 0x00 leader input 0 itself passes');
+  assert.equal(evalInputPasses(tx, src, 0), true, '2c: 0x00 leader input 0 itself passes');
   expectFail(tx, src, 1, 'follower pointing to 0x00 leader');
 }
 
-// 3d. Follower pointing to different scriptPubKey 0x01 leader
+// 2d. Follower pointing to different scriptPubKey 0x01 leader
 {
   const tx = { version: 2, locktime: 0, inputs: [makeInput(64), makeInput(65)], outputs: [p2shOut(vaultB.lockingBytecode, 1000n)] };
   const src = [p2shOut(vaultB.lockingBytecode, 2000n), p2shOut(vaultA.lockingBytecode, 2000n)];
@@ -625,7 +588,7 @@ const expectFail = (tx, sourceOutputs, idx, label) => {
   expectFail(tx, src, 1, 'follower pointing to foreign scriptPubKey');
 }
 
-// 3e. Two tx_flags = 0x01 leaders of the same scriptPubKey (rejected by uniqueness guard)
+// 2e. Two tx_flags = 0x01 leaders of the same scriptPubKey (rejected by <256B uniqueness guard)
 {
   const tx = { version: 2, locktime: 0, inputs: [makeInput(66), makeInput(67)], outputs: [p2shOut(vaultB.lockingBytecode, 1000n)] };
   const src = [p2shOut(vaultA.lockingBytecode, 2000n), p2shOut(vaultA.lockingBytecode, 2000n)];
@@ -635,7 +598,7 @@ const expectFail = (tx, sourceOutputs, idx, label) => {
   expectFail(tx, src, 1, 'dual 0x01 leaders input 1');
 }
 
-// 3f. Mixed 0x01 + 0x00 leaders of the same scriptPubKey (rejected by 0x01 leader)
+// 2f. Mixed 0x01 + 0x00 leaders of the same scriptPubKey (rejected by 0x01 leader)
 {
   const tx = { version: 2, locktime: 0, inputs: [makeInput(68), makeInput(69)], outputs: [p2shOut(vaultB.lockingBytecode, 1000n)] };
   const src = [p2shOut(vaultA.lockingBytecode, 2000n), p2shOut(vaultA.lockingBytecode, 2000n)];
@@ -644,7 +607,7 @@ const expectFail = (tx, sourceOutputs, idx, label) => {
   expectFail(tx, src, 0, 'mixed 0x01 + 0x00 rejected by 0x01 leader');
 }
 
-// 3g. Invalid tx_flags (0x02, 0x80)
+// 2g. Invalid tx_flags (0x02, 0x80)
 for (const badFlag of [0x02, 0x80]) {
   const tx = { version: 2, locktime: 0, inputs: [makeInput(70)], outputs: [p2shOut(vaultB.lockingBytecode, 1000n)] };
   const src = [p2shOut(vaultA.lockingBytecode, 2000n)];
@@ -652,7 +615,7 @@ for (const badFlag of [0x02, 0x80]) {
   expectFail(tx, src, 0, `invalid tx_flags 0x${badFlag.toString(16)}`);
 }
 
-// 3h. Strict NULLFAIL: empty compound_sig -> clean <0> soft-fail; 0-byte pq_sig -> abort
+// 2h. Strict NULLFAIL: empty compound_sig -> clean <0> soft-fail; 0-byte pq_sig -> abort
 {
   const tx = { version: 2, locktime: 0, inputs: [makeInput(71)], outputs: [p2shOut(vaultB.lockingBytecode, 1000n)] };
   const src = [p2shOut(vaultA.lockingBytecode, 2000n)];
@@ -664,8 +627,8 @@ for (const badFlag of [0x02, 0x80]) {
     pushBytes(flagMsg),
     pushBytes(new Uint8Array()),
     pushBytes(vaultA.compoundPk),
-    pushBytes(vaultA.mockBody),
     pushBytes(vaultA.txBuilder),
+    pushBytes(vaultA.verifierBody),
     pushNum(1),
     pushBytes(vaultA.redeem),
   );
@@ -680,8 +643,8 @@ for (const badFlag of [0x02, 0x80]) {
     pushBytes(flagMsg),
     pushBytes(concat(Uint8Array.of(0x40), secpSig)),
     pushBytes(vaultA.compoundPk),
-    pushBytes(vaultA.mockBody),
     pushBytes(vaultA.txBuilder),
+    pushBytes(vaultA.verifierBody),
     pushNum(1),
     pushBytes(vaultA.redeem),
   );
@@ -689,7 +652,7 @@ for (const badFlag of [0x02, 0x80]) {
   assert.ok(zeroPqEval.error, '0-byte pq_sig must abort');
 }
 
-// 3i. Non-canonical branch selector 0x0100 & out-of-range follower index
+// 2i. Non-canonical branch selector 0x0100 & out-of-range follower index
 {
   const tx = { version: 2, locktime: 0, inputs: [makeInput(72)], outputs: [p2shOut(vaultB.lockingBytecode, 1000n)] };
   const src = [p2shOut(vaultA.lockingBytecode, 2000n)];
@@ -701,11 +664,10 @@ for (const badFlag of [0x02, 0x80]) {
 console.log('PASS: all adversarial negative vectors');
 
 // ============================================================================
-// 4. Multi-Input Fan-In Benchmark (Exact Wrapper + tx_builder opCost & Hash Iters)
+// 3. Multi-Input Fan-In Benchmark (Exact Wrapper + tx_builder opCost & Hash Iters)
 // ============================================================================
-// Uses enableFillers: true (exact 326B redeemScript) to measure exact leader & follower overhead.
 const benchVault = makeVault(9, { enableFillers: true, sigLen: 7856 });
-assert.equal(benchVault.redeem.length, 326);
+assert.equal(benchVault.redeem.length, 231);
 
 // Measure mock PQ body cost alone so we isolate exact (prevout_0 + tx_builder + hybrid_cds_prefix) cost
 const mockSoloCost = (() => {
@@ -720,12 +682,16 @@ const mockSoloCost = (() => {
   return getMetrics({ inputIndex: 0, sourceOutputs: [p2shOut(benchVault.mockBody, 1000n)], transaction: tx });
 })();
 
-// SLH-DSA-128s reference limits at L = 10,000B (F_main = 673): opCostLimit = 8,032,800; hashLimit = 5,020.
-// Approx slhdsa_cds_body alone: ~6,960,000 avg opCost, ~4,325 avg hashIters (WOTS+ sigma ~159 iters).
+// SLH-DSA-128s reference limits at L = 10,000B: opCostLimit = 8,032,800; hashLimit = 5,020.
+// Approx slhdsa_cds_body alone: ~6,960,000 avg opCost, ~4,325 avg hashIters (WOTS+ sigma ~159 iters / ~127k opCost).
+// Delta for real 655B verifier_body SHA-256 (11 iters) vs 84B mock verifier_body SHA-256 (2 iters) = +9 hash iters.
 const SLH_L10K_OP_LIMIT = (10000 + 41) * 800;
 const SLH_L10K_HASH_LIMIT = Math.floor((10000 + 41) / 2);
 const SLH_BODY_AVG_OP = 6_960_000;
 const SLH_BODY_AVG_HASH = 4_325;
+const VERIFIER_SHA_DELTA =
+  1 + Math.floor((modSummary.verifier_body.len + 8) / 64) -
+  (1 + Math.floor((benchVault.verifierBody.length + 8) / 64));
 
 const rows = [];
 for (const n of [1, 10, 23, 24, 50, 75, 90, 100, 115, 130, 150, 200]) {
@@ -743,15 +709,16 @@ for (const n of [1, 10, 23, 24, 50, 75, 90, 100, 115, 130, 150, 200]) {
     txFlags: n === 1 ? 0x00 : 0x01,
   });
   for (let i = 1; i < n; i++) tx.inputs[i].unlockingBytecode = benchVault.unlockFollower(0);
-  verifyAllInputs(tx, src);
+  verifyAllInputs(tx, src, `bench-${n}`);
 
   const leaderM = getMetrics({ inputIndex: 0, sourceOutputs: src, transaction: tx });
   const followerM = n > 1 ? getMetrics({ inputIndex: 1, sourceOutputs: src, transaction: tx }) : null;
   const wrapperOp = leaderM.opCost - mockSoloCost.opCost;
-  const wrapperHash = leaderM.hashIters - mockSoloCost.hashIters + 10; // +10 for real 613B slhdsa_cds_body SHA256 vs mock
+  const wrapperHash = leaderM.hashIters - mockSoloCost.hashIters + VERIFIER_SHA_DELTA;
   const projSlhOp = wrapperOp + SLH_BODY_AVG_OP;
   const projSlhHash = wrapperHash + SLH_BODY_AVG_HASH;
-  const estTxBytes = 10 + 10041 + (n - 1) * (41 + 331) + 43; // real 10,000B SLH leader + followers
+  const followerScriptLen = benchVault.unlockFollower(0).length; // 235B (1-byte varint)
+  const estTxBytes = 10 + 10041 + (n - 1) * (41 + followerScriptLen) + 43;
 
   rows.push({
     inputs: n,
@@ -767,5 +734,7 @@ for (const n of [1, 10, 23, 24, 50, 75, 90, 100, 115, 130, 150, 200]) {
   });
 }
 
-console.log('\nFan-In Benchmark (BCH-only P2SH32 inputs, 326B redeemScript, projected SLH-DSA-128s at L=10,000B):');
+console.log(
+  `\nFan-In Benchmark (BCH-only P2SH32 inputs, ${benchVault.redeem.length}B redeemScript, projected SLH-DSA-128s at L=10,000B):`,
+);
 console.table(rows);
