@@ -1,4 +1,4 @@
-// Verifies lengths, structure, fingerprint, and pinned SHA-256 digests for the blank SLH-DSA-128s aggregating template.
+// Verifies lengths, structure, and pinned SHA-256 digests for the standalone aggregating PQ vault template.
 // Prerequisites: npm i @bitauth/libauth@next
 // Usage: node templates/hybrid-schnorr-slhdsa-128s-agg.template.check.mjs
 import { readFileSync } from 'node:fs';
@@ -9,31 +9,32 @@ const TEMPLATE_URL = new URL(
   './hybrid-schnorr-slhdsa-128s-agg.template.json',
   import.meta.url,
 );
-const PREAMBLE_HEX = {
-  p2sh32: '02aa20c1aa01877e7ec0c788', // [0] 12B P2SH32 self-pinning
-  p2sh20: '02a914c1a901877e7ec0c788', // [0] 12B P2SH20 self-pinning (sole-owner vaults only)
-};
 
 const PINNED = {
   hybrid_cds_prefix: {
-    len: 41,
+    len: 42,
     sha256:
-      '0x5da887c5d173d7d373eac3d8d29cc1e968495ab299066b0723626c183350a643',
+      '0xeaa3469ae590ac6e82f8547ce9e8157b93d4894d182b280671762c05650b41d2',
   },
-  s16_init: {
-    len: 81,
+  s16_flush: {
+    len: 11,
     sha256:
-      '0xe667211bf8afbb9a6e11191de57e30a7834fd2731296aaa9bc304c1fc287e078',
+      '0x10b4bfca83fc13da764f7784befb79d1d4259f16c79006a3464a49c6c1381b3c',
   },
-  tx_builder_core: {
-    len: 269,
+  tok_in_prefix: {
+    len: 32,
     sha256:
-      '0x558f29c75afd3a5951fa84fd871a69f28fe19f259e3467c686e1f13e54a73aa1',
+      '0x13d7c3c071f49869874958c06820c8e14e029c2d608fd879042405237d5c789f',
+  },
+  tok_out_prefix: {
+    len: 30,
+    sha256:
+      '0x5de41566341a9a71139533fa2510cbf08e6a896e370b0628eaad1b80f3e1a99e',
   },
   tx_builder: {
-    len: 350,
+    len: 317,
     sha256:
-      '0x9a88fe692c50b3444cf6000131658636b329308f3a68d132c173524aa7da5558',
+      '0x9580fcfdb55bd446e63cc528390b3fdb165f6051dccd61f5bdfbdd4328e2d9c4',
   },
   slhdsa_init: {
     len: 294,
@@ -51,16 +52,13 @@ const PINNED = {
       '0x8ecc835c00c712cdccd365813294507f90388f3a255c30a486b23dd2f44b5b37',
   },
   verifier_body: {
-    len: 655,
+    len: 656,
     sha256:
-      '0x31be7c7935d6a6d7d3fb859499b264b20d1622f4c2a0e508036b0496064bc7d3',
+      '0x031db1f661fdd56d13be449fdae0375df60a11a5b937f3ba8460b6bd17453df1',
   },
 };
 
 const HELPER_LENS = {
-  s16_stream: 37,
-  s16_finalize: 7,
-  s16_var: 16,
   wots_step_suffix: 7,
   fn_merkle: 66,
   fn_wots_pk: 143,
@@ -93,9 +91,6 @@ const compiled = Object.fromEntries(
   ].map((id) => [id, compile(id)]),
 );
 
-const redeem = compiled._redeem;
-const redeemFp = fingerprintBytecode(redeem);
-
 const modules = Object.fromEntries(
   Object.entries(PINNED).map(([id, exp]) => {
     const bytes = compiled[id];
@@ -119,17 +114,10 @@ const helpers = Object.fromEntries(
 );
 
 const lockingType = raw.scripts.prevout_0.lockingType;
-const expectedPreamble = PREAMBLE_HEX[lockingType];
 
 const structure = {
-  p2shType: Boolean(expectedPreamble),
-  redeemLen326: redeem.length === 326,
-  preamble:
-    Boolean(expectedPreamble) &&
-    hex(redeem.slice(0, 12)) === expectedPreamble,
-  txBuilderSplit:
-    hex(compiled.tx_builder) ===
-    hex(compiled.s16_init) + hex(compiled.tx_builder_core),
+  p2shType: lockingType === 'p2sh32' || lockingType === 'p2sh20',
+  redeemLen231: compiled._redeem.length === 231,
   slhdsaSplit:
     hex(compiled.slhdsa_cds_body) ===
     hex(compiled.slhdsa_init) + hex(compiled.slhdsa_cds_core),
@@ -145,10 +133,12 @@ const ok =
   Object.values(helpers).every((h) => h.ok) &&
   Object.values(structure).every(Boolean);
 
+const redeemFp = fingerprintBytecode(compiled._redeem);
+
 console.log({
   ok,
-  redeemLen: redeem.length,
-  redeemSha256: sha256Hex(redeem),
+  redeemLen: compiled._redeem.length,
+  redeemSha256: sha256Hex(compiled._redeem),
   redeemFingerprint: '0x' + redeemFp.fingerprint,
   structure,
   helpers,

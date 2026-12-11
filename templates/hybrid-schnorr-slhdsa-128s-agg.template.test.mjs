@@ -192,7 +192,16 @@ const modSummary = (() => {
     if (!r.success) throw new Error(`${id}: ${JSON.stringify(r.errors)}`);
     return r.bytecode;
   };
-  const ids = ['_redeem', 'tx_builder', 'hybrid_cds_prefix', 'verifier_body', 'slhdsa_cds_body'];
+  const ids = [
+    '_redeem',
+    's16_flush',
+    'tok_in_prefix',
+    'tok_out_prefix',
+    'tx_builder',
+    'hybrid_cds_prefix',
+    'verifier_body',
+    'slhdsa_cds_body',
+  ];
   const out = {};
   for (const id of ids) {
     const b = compile(id);
@@ -260,12 +269,10 @@ const makeVault = (seedByte, { enableFillers = false, sigLen = 32 } = {}) => {
 
   const signHybrid = ({ tx, sourceOutputs, inputIndex, txFlags }) => {
     const digest = computeHybAggDigest({ tx, sourceOutputs, inputIndex, txFlags });
-    const secpSig = libauth.secp256k1.signMessageHashSchnorr(
-      secpPriv,
-      sha256(digest),
-    );
+    const sigMsg = sha256(digest); // Both secp256k1 & PQ sign identical M = SHA256(hyb_agg_digest)
+    const secpSig = libauth.secp256k1.signMessageHashSchnorr(secpPriv, sigMsg);
     if (typeof secpSig === 'string') throw new Error(secpSig);
-    const pqSig = mockPqSign(pqPk, digest, sigLen);
+    const pqSig = mockPqSign(pqPk, sigMsg, sigLen);
     const compoundSig = concat(Uint8Array.of(0x40), secpSig, pqSig);
     const flagMsg = concat(Uint8Array.of(txFlags), digest);
     return concat(
@@ -282,7 +289,7 @@ const makeVault = (seedByte, { enableFillers = false, sigLen = 32 } = {}) => {
 
   const signEscape = ({ tx, sourceOutputs, inputIndex, txFlags }) => {
     const digest = computeHybAggDigest({ tx, sourceOutputs, inputIndex, txFlags });
-    const escSig = mockPqSign(escPk, digest, sigLen);
+    const escSig = mockPqSign(escPk, digest, sigLen); // Escape PQ signs hyb_agg_digest directly
     const flagMsg = concat(Uint8Array.of(txFlags), digest);
     return concat(
       pushBytes(flagMsg),
@@ -502,6 +509,7 @@ for (const ver of [0xffffffff, 0x80000000]) {
 //     Stream 1 (42B): 23*42=966 <= 982 vs 24*42=1,008 > 982
 //     Stream 2 (41B): 23*41=943 <= 982 vs 24*41=984 > 982
 //     Stream 3 (114B token): 8*114=912 <= 982 vs 9*114=1,026 > 982
+//     Stream 3 exact 1,014B state: 34*41 + 5*114 = 1,964 = 2*982 -> post-flush state len == 1,014 exact
 for (const n of [23, 24, 25]) {
   const tx = {
     version: 2,
@@ -530,6 +538,26 @@ for (const m of [8, 9]) {
   tx.inputs[0].unlockingBytecode = vaultA.signHybrid({ tx, sourceOutputs, inputIndex: 0, txFlags: 0x00 });
   verifyAllInputs(tx, sourceOutputs, `1f-out-${m}`);
 }
+for (const bchOuts of [34, 35]) {
+  // 34 BCH + 5 token = 1,964B payload -> exact 1,014B state (no 2nd flush); 35 BCH + 5 token = 2,005B -> 2nd flush
+  const cat = sha256(Uint8Array.of(0x66));
+  const tx = {
+    version: 2,
+    locktime: 0,
+    inputs: [makeInput(170 + bchOuts)],
+    outputs: [
+      ...Array.from({ length: 5 }, (_, j) =>
+        p2shOut(vaultB.lockingBytecode, 1000n, { amount: BigInt(j + 1), category: cat }),
+      ),
+      ...Array.from({ length: bchOuts }, () => p2shOut(vaultB.lockingBytecode, 1000n)),
+    ],
+  };
+  const sourceOutputs = [
+    p2shOut(vaultA.lockingBytecode, 100000n, { amount: 1000n, category: cat }),
+  ];
+  tx.inputs[0].unlockingBytecode = vaultA.signHybrid({ tx, sourceOutputs, inputIndex: 0, txFlags: 0x00 });
+  verifyAllInputs(tx, sourceOutputs, `1f-exact1014-${bchOuts}`);
+}
 console.log('PASS: all positive & SHA256-S16 boundary spend vectors');
 
 // ============================================================================
@@ -556,16 +584,12 @@ const expectFail = (tx, sourceOutputs, idx, label) => {
   expectFail(tx, src, 0, 'follower self-delegation');
 }
 
-// 2b. Follower with prepended 0x21 0x01... dummy push (CLEANSTACK + >= 256B guard)
+// 2b. Follower with prepended 0x21 0x01... dummy push (rejected by CLEANSTACK; leader scriptSig >= 580B > 320B)
 {
   const tx = { version: 2, locktime: 0, inputs: [makeInput(61)], outputs: [p2shOut(vaultB.lockingBytecode, 1000n)] };
   const src = [p2shOut(vaultA.lockingBytecode, 2000n)];
   const dummy = concat(Uint8Array.of(0x01), new Uint8Array(32));
   tx.inputs[0].unlockingBytecode = concat(pushBytes(dummy), vaultA.unlockFollower(0));
-  assert.ok(
-    tx.inputs[0].unlockingBytecode.length >= 256,
-    'spoofed follower must be >= 256B even on blank 219B vault',
-  );
   expectFail(tx, src, 0, 'follower prepended 0x2101 CLEANSTACK');
 }
 
@@ -588,7 +612,7 @@ const expectFail = (tx, sourceOutputs, idx, label) => {
   expectFail(tx, src, 1, 'follower pointing to foreign scriptPubKey');
 }
 
-// 2e. Two tx_flags = 0x01 leaders of the same scriptPubKey (rejected by <256B uniqueness guard)
+// 2e. Two tx_flags = 0x01 leaders of the same scriptPubKey (rejected by <320B uniqueness guard)
 {
   const tx = { version: 2, locktime: 0, inputs: [makeInput(66), makeInput(67)], outputs: [p2shOut(vaultB.lockingBytecode, 1000n)] };
   const src = [p2shOut(vaultA.lockingBytecode, 2000n), p2shOut(vaultA.lockingBytecode, 2000n)];
@@ -684,7 +708,7 @@ const mockSoloCost = (() => {
 
 // SLH-DSA-128s reference limits at L = 10,000B: opCostLimit = 8,032,800; hashLimit = 5,020.
 // Approx slhdsa_cds_body alone: ~6,960,000 avg opCost, ~4,325 avg hashIters (WOTS+ sigma ~159 iters / ~127k opCost).
-// Delta for real 655B verifier_body SHA-256 (11 iters) vs 84B mock verifier_body SHA-256 (2 iters) = +9 hash iters.
+// Delta for real 656B verifier_body SHA-256 (11 iters) vs 85B mock verifier_body SHA-256 (2 iters) = +9 hash iters.
 const SLH_L10K_OP_LIMIT = (10000 + 41) * 800;
 const SLH_L10K_HASH_LIMIT = Math.floor((10000 + 41) / 2);
 const SLH_BODY_AVG_OP = 6_960_000;

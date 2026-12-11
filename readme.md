@@ -1,7 +1,7 @@
 **Universal Hybrid Post-Quantum Wrapper and SLH-DSA-SHA2-128s Verifier in Bitcoin Cash Script**
 
     Author: bitcoincashautist, mainnet_pat
-    Last Edit Date: 2026-12-09 (revision 3.0)
+    Last Edit Date: 2026-12-11 (revision 3.1)
 
 **Abstract.** Post-quantum (PQ) signatures on Bitcoin-derived networks are widely assumed to require a consensus hard fork. While native proposals such as `CHIP-2026-06: Post-Quantum and Hybrid Signatures` offer the cleanest long-term path, Bitcoin Cash's May 2025 and May 2026 virtual machine upgrades make a complete hybrid PQ vault executable in pure Script today, with no consensus change.
 
@@ -72,6 +72,10 @@ Each Libauth / Bitauth IDE template in `templates/` is paired 1-to-1 with a `.ch
     - [templates/hybrid-schnorr-slhdsa-128s.mainnet.json](templates/hybrid-schnorr-slhdsa-128s.mainnet.json) ([Open in Bitauth IDE](https://ide.bitauth.com/import-gist/a9f76e44c1d1679a6cce59ef12414831))
     - Checker: [templates/hybrid-schnorr-slhdsa-128s.mainnet.check.mjs](templates/hybrid-schnorr-slhdsa-128s.mainnet.check.mjs)
     - **Hybrid spend:** [TX `aebd17ed...7732`](https://bchexplorer.cash/tx/aebd17ed98e54d0175371052c1798bf49a47f300d8d4ae5be00a6949c5987732) · **Escape spend:** [TX `265b690d...4535`](https://bchexplorer.cash/tx/265b690d764ea3ce0a16fd1600335a160d45468b3359b1f982993cdf03e44535)
+- **Standalone high-fan-in aggregating receiver vault (231B `prevout_0`, [Appendix C](#appendix-c--standalone-high-fan-in-aggregating-receiver-vault-hyb-aggx01)):**
+    - [templates/hybrid-schnorr-slhdsa-128s-agg.template.json](templates/hybrid-schnorr-slhdsa-128s-agg.template.json)
+    - Checker: [templates/hybrid-schnorr-slhdsa-128s-agg.template.check.mjs](templates/hybrid-schnorr-slhdsa-128s-agg.template.check.mjs)
+    - VM test suite & fan-in benchmark: [templates/hybrid-schnorr-slhdsa-128s-agg.template.test.mjs](templates/hybrid-schnorr-slhdsa-128s-agg.template.test.mjs)
 
 ### Canonical Module Registry
 
@@ -368,7 +372,7 @@ A party possessing `secp_sk`—including a quantum adversary that derives `d` fr
 
 ## Limitations
 
-- **Per-input spend size (9,765B hybrid / 9,785B escape with SLH-DSA-128s).** Each spending input consumes nearly the entire 10,000-byte unlocking budget. Standard BCH transactions (`MAX_STANDARD_TX_SIZE = 100 KB`) carry at most 10 SLH-DSA inputs per consolidation transaction.
+- **Per-input spend size (9,765B hybrid / 9,785B escape with SLH-DSA-128s).** Each spending input consumes nearly the entire 10,000-byte unlocking budget. Standard BCH transactions (`MAX_STANDARD_TX_SIZE = 100 KB`) carry at most 10 SLH-DSA inputs per consolidation transaction under the universal wrapper. Single-address high-fan-in receivers (e.g., donation/merchant/cold-storage sweep vaults) can overcome this ceiling with the standalone aggregating vault in [Appendix C](#appendix-c--standalone-high-fan-in-aggregating-receiver-vault-hyb-aggx01), consolidating ~75–90+ same-address inputs per transaction (~276B per follower input) under explicit zero-`OP_CHECKSIG` trade-offs.
 - **Tail VM-limit retry probability (<0.05%).** Wallets must evaluate completed spends locally against `BCH_2026_05` VM limits and re-sign with fresh `opt_rand` in the rare case a signature exceeds `hashDigestIterations` (or `opCost` in heavy custom covenants).
 - **DSProof relay requires node policy adoption.** Segment `[0]` and `escape_builder`'s explicit current outpoint provide consensus-level binding, but mainnet nodes only generate and relay DSPs for P2PKH outputs until node policy recognizes the canonical `P2SH32` (or `P2SH20`) wrapper template.
 - **Escape CashTokens introspection ambiguity.** Applies only to the rarely-used escape path (`escape_builder`); escape signers must enforce the transaction-wide CashTokens refusal rule under [`escape_builder`](#full-transaction-migration-escape-builder-escape_builder-118b-hyb-migx02).
@@ -474,7 +478,156 @@ Spending a `P2SH32` output locked to the wrapper on an unauthorized transaction 
 - **Watch-only and published hybrid vectors.** When exporting watch-only templates or publishing hybrid spend vectors, replace `param_esc_pk_hash` with a literal 32-byte hash push so `param_esc_pq_pk` remains hidden.
 - **Sighash discipline.** Because the unmodified hybrid branch accepts all valid BCH sighash flags, wallets must enforce their own signing policy (normally `SIGHASH_ALL | SIGHASH_FORKID | SIGHASH_UTXOS`, `0x61`, to pin co-spent inputs; note that unmodified pre-quantum `dsproof-beta` payloads require `0x41` without `SIGHASH_UTXOS`, whereas `0x61` uses DSP v2's `hashUtxos` extension), and covenants requiring a pinned flag should prepend Pattern 2's sighash guard.
 
+## Appendix C — Standalone High-Fan-In Aggregating Receiver Vault (`HYB-AGG\x01`)
+
+Under the universal `317B` wrapper, each SLH-DSA-128s input requires a full ~9.8 KB signature, capping standard 100 KB transactions at 10 inputs. Receivers that accumulate many UTXOs at a single vault address (cold-storage sweeps, merchant/donation receivers, mining payouts) can instead deploy the standalone **Aggregating Hybrid PQ Receiver Vault** ([templates/hybrid-schnorr-slhdsa-128s-agg.template.json](templates/hybrid-schnorr-slhdsa-128s-agg.template.json)).
+
+Rather than verifying one hybrid signature per input, a single **leader** input authenticates the entire transaction via a `317B` 3-stream `SHA256-S16` commitment (`'HYB-AGG\x01'`), while every co-spent **follower** UTXO locked to the exact same `scriptPubKey` unlocks in `235B` (`276B` on wire)—reducing amortized spend size by ~25x and consolidating **~75–90+ SLH-DSA-128s inputs in ~30–35 KB** within `BCH_2026_05` standard relay limits.
+
+### Trade-Offs vs. the Universal `317B` Wrapper
+
+| Property | Universal Wrapper (317B, Main Spec) | Aggregating Vault (231B, Appendix C) |
+| --- | --- | --- |
+| Scope & composability | Composable; embeddable in custom contracts | Standalone vault only (not embeddable in composite scripts) |
+| OP_CHECKSIG usage | Hybrid uses OP_CHECKSIGVERIFY; escape uses 0 | Zero OP_CHECKSIG across all 3 paths (native deprecation-proof) |
+| Sighash flexibility | All current & future BCH flags (hybrid) | Fixed ALL \| UTXOS-equivalent ('HYB-AGG\x01') only |
+| Future consensus UTXO/TX fields | Automatically covered via OP_CHECKSIG (hybrid) | Not automatically covered (explicit introspection only) |
+| CashTokens introspection refusal rule | Escape path only | Both hybrid and escape paths |
+| DSProof support | Pre-quantum dsproof-beta (hybrid); DSP v2 (escape) | DSP v2 required even pre-quantum: O(1) leader, O(N) follower |
+| Max SLH-DSA-128s inputs per standard TX | 10 (~98 KB) | ~75 safe avg (~30.5 KB) / ~90 near opCost ceiling (~34.7 KB) |
+| Amortized follower input wire size | ~9,808B | 276B (leader_idx <= 16; 277B up to 127) |
+| Standalone P2SH20 sole-owner option | Swap 12B self-pin preamble + lockingType | Change lockingType = "p2sh20" only (zero script change) |
+
+Because zero `OP_CHECKSIG` executes on any path, no 12-byte self-pinning preamble is needed (`prevout_hash` already commits to `OP_UTXOBYTECODE` for every input), and no CS + CDS binding proof is required (both `OP_CHECKDATASIGVERIFY` and the PQ plug-in independently authenticate the on-chain `hyb_agg_digest`). However, any future consensus upgrade adding a new transaction or UTXO field will not be covered automatically by `'HYB-AGG\x01'`, and **every spend (both Hybrid and Escape)** must enforce the transaction-wide CashTokens introspection refusal rule from [`escape_builder`](#full-transaction-migration-escape-builder-escape_builder-118b-hyb-migx02).
+
+### Architecture: `231B` 3-Way `P2SH32` Router and Unlocking Stacks
+
+Factoring the shared MAST, `tx_builder`, and `P2PKH32` authentication outside the branch selector shrinks `prevout_0` to `231` bytes (`219` bytes without filler checks):
+
+```text
+//   Hybrid   (sel <1>): [flag_msg (33B), compound_sig, compound_pk, tx_builder, verifier_body, (filler), <1>]
+//   Escape   (sel <0>): [flag_msg (33B), esc_sig,      esc_pk,      tx_builder, esc_cds_body,  (filler), <0>]
+//   Follower (sel <2>): [leader_idx, <2>]
+OP_DUP <2> OP_EQUAL OP_IF
+  OP_DROP
+  OP_DUP OP_UTXOBYTECODE OP_INPUTINDEX OP_UTXOBYTECODE OP_EQUALVERIFY
+  OP_INPUTBYTECODE <2> OP_SPLIT OP_DROP <0x2101> OP_EQUAL
+OP_ELSE
+  OP_DUP OP_SIZE OP_EQUALVERIFY OP_IF
+    <0> <F_main> OP_NUM2BIN OP_EQUALVERIFY                 // F_main = 759 (L = 10,000B exact)
+    <compound_pk_hash>
+    <main_cds_hash>
+  OP_ELSE
+    <0> <F_esc> OP_NUM2BIN OP_EQUALVERIFY                  // F_esc = 901 (L = 10,000B exact)
+    <esc_pk_hash>
+    <esc_cds_hash>
+  OP_ENDIF
+  OP_ROT OP_DUP OP_SHA256 OP_ROT OP_EQUALVERIFY
+  <1> OP_DEFINE
+  OP_TOALTSTACK
+  OP_DUP OP_SHA256 <tx_builder_hash> OP_EQUALVERIFY
+  <2> OP_DEFINE
+  OP_DUP OP_HASH256 OP_FROMALTSTACK OP_EQUALVERIFY
+  OP_ROT <1> OP_SPLIT OP_SWAP                              // [[ sig, pk, msg_hash, tx_flags ]]
+  <2> OP_INVOKE                                            // [[ sig, pk, msg_hash, computed_digest ]]
+  OP_TUCK OP_EQUALVERIFY OP_SWAP                           // Pins len(flag_msg) == 33 [[ sig, digest, pk ]]
+  <1> OP_INVOKE
+OP_ENDIF
+```
+
+| Stack Slot | Hybrid Leader (`<1>`) | Escape Leader (`<0>`) | Follower (`<2>`) |
+| --- | --- | --- | --- |
+| Slot 0 | flag_msg (34B: 0x21 \|\| tx_flags \|\| digest) | flag_msg (34B: 0x21 \|\| tx_flags \|\| digest) | leader_idx (1B for 0..16; 2B up to 127) |
+| Slot 1 | compound_sig (7,924B: 0x40 \|\| secp \|\| slhdsa) | esc_sig (7,859B: pure FIPS 205 slhdsa_sig) | selector <2> (1B: 0x52) |
+| Slot 2 | compound_pk (67B: 0x42 + 66B) | esc_pk (33B: 0x20 + 32B) | redeemScript (233B: 0x4c 0xe7 + 231B) |
+| Slot 3 | tx_builder (320B: OP_PUSHDATA2 + 317B) | tx_builder (320B: OP_PUSHDATA2 + 317B) | — |
+| Slot 4 | verifier_body (659B: OP_PUSHDATA2 + 656B) | slhdsa_cds_body (616B: OP_PUSHDATA2 + 613B) | — |
+| Slot 5 | main_filler (762B: OP_PUSHDATA2 + 759B) | esc_filler (904B: OP_PUSHDATA2 + 901B) | — |
+| Slot 6 | selector <1> (1B: 0x51) | selector <0> (1B: 0x00) | — |
+| Slot 7 | redeemScript (233B: 0x4c 0xe7 + 231B) | redeemScript (233B: 0x4c 0xe7 + 231B) | — |
+| Total unlockingBytecode L | 10,000B exact (max opCost ceiling) | 10,000B exact (max opCost ceiling) | 235B (leader_idx <= 16) |
+
+### Hybrid CDS Prefix (`hybrid_cds_prefix`, `42B`)
+
+`hybrid_cds_prefix` (`SHA256 = 0xeaa3469a...41d2`) is a pure `(4 -> 3)` zero-`OP_CHECKSIG` adapter `[compound_sig, msg, compound_pk, pq_tag] -> [pq_sig, SHA256(msg), pq_pk]` (or `['', msg, compound_pk]` on empty signature) with strict `NULLFAIL` (`len(pq_sig) >= 1` on non-empty signatures):
+
+- `compound_sig` uses the `OP_CHECKDATASIG` wire layout `0x40 || secp_sig (64B) || pq_sig` (omitting the trailing `ht` byte).
+- `OP_CHECKDATASIGVERIFY` hashes `msg` internally with SHA-256 (verifying `secp_sig` over `M = SHA256(msg)`), and `hybrid_cds_prefix` immediately runs `OP_SHA256` on `msg` before forwarding `[pq_sig, M, pq_pk]` to the PQ plug-in. Both hybrid legs therefore sign the exact same 32-byte digest `M = SHA256(hyb_agg_digest)`, preserving `OP_CHECKSIG(preimage) == OP_CHECKDATASIG(SHA256(preimage))` equivalence (noting that final native `OP_CHECKDATASIG` pre-hashing semantics remain subject to CHIP-2026-06).
+- On the Escape path (`<0>`), `slhdsa_cds_body` receives `hyb_agg_digest` directly without the extra `OP_SHA256`, matching rev3.0's escape path.
+
+### 3-Stream `SHA256-S16` Commitment Builder (`tx_builder`, `317B`, `'HYB-AGG\x01'`)
+
+`tx_builder` (`SHA256 = 0x9580fcfd...d9c4`) is a `(1 -> 1)` function `[tx_flags (1B)] -> [hyb_agg_digest (32B)]` that registers three rare-path helper functions (`<3>` `s16_flush` 11B, `<4>` `tok_in_prefix` 32B, `<5>` `tok_out_prefix` 30B) to avoid paying CHIP-2021-05's 100-`opCost` skipped-branch penalty inside the input/output loops.
+
+Instead of hashing every input and output individually (~7 SHA-256 calls per input in `escape_builder`), `tx_builder` packs fixed-width records into three **SHA256-S16** streaming accumulators (flushing at exact 16-block SHA-256 boundaries):
+
+- **SHA256-S16 streaming rule:** Initialize `state = LE32(ivNum)` (`32B`) and `payload_len = 0` (excluding the 32B IV). After appending each record (all `<= 114B <= 982B`), if `len(state) > 1,014`, replace `state` with `SHA256(state[0..1014] || 0x00) || state[1014..]` (an exact 1,015-byte 16-block compression). Finalize with `SHA256(state || LE8(payload_len) || 0x01)`. The `0x00` / `0x01` domain tags, distinct 32B IVs, and `LE8(payload_len)` make every stream injective and extension-free.
+- **Stream 1 (`in_hash`, `IV = LE32(1)`, `i = inCnt - 1` down to `0`):** Fixed `42B` wire records: `txhash (32B) || LE5(vout) || LE5(seq)`.
+- **Stream 2 (`prevout_hash`, `IV = LE32(2)`, `i = inCnt - 1` down to `0`) & Stream 3 (`out_hash`, `IV = LE32(3)`, `j = outCnt - 1` down to `0`):**
+    - `41B` BCH-only (`cat == ""`): `LE8(val) || 0x00 || SHA256(bc)` (encoded via `<9> OP_NUM2BIN`, exact for `0 <= val < 2^63`).
+    - `114B` Token-bearing (`cat != ""`): `LE8(val) || 0x01 || LE8(tamt) || pad33(cat) || SHA256(comm) || SHA256(bc)`, where `pad33(cat) = (cat || 0x00)[0..33]` appends `0x00` to 32-byte FT/immutable categories while leaving 33-byte mutable (`0x01`) and minting (`0x02`) categories untouched.
+    - When `tx_flags == 0x01` and `bc == guard_bc` (same vault `scriptPubKey`), Stream 2 reuses the precomputed `guard_bc_hash` instead of re-hashing `bc` per follower.
+- **Final digest (`hyb_agg_digest`, `32B` over a `164B` preimage):**
+
+```text
+SHA256(
+  'HYB-AGG\x01' || tx_flags (1B) || LE5(ver) || LE5(locktime) ||
+  LE4(inIdx) || LE4(inCnt) || LE4(outCnt) ||
+  curr_txhash (32B) || LE5(curr_vout) ||
+  in_hash (32B) || prevout_hash (32B) || out_hash (32B)
+)
+```
+
+*(Integer encodings match `escape_builder`: `LE4` for counts/indices, BCH sign-magnitude `LE5` for 32-bit wire fields including negative `int32` `nVersion`, and `LE8` for satoshi values, token amounts, and `payload_len`.)*
+
+### Sole-Leader Uniqueness, Non-Malleability, and DSProofs
+
+- **Opt-in aggregation (`tx_flags`):** `tx_builder` enforces `tx_flags in {0x00, 0x01}`. Setting `tx_flags = 0x00` creates a single-input spend (`flag_msg` pushes `0x21 0x00 ...`), blocking any follower from attaching to it. Setting `tx_flags = 0x01` enables aggregation (`flag_msg` pushes `0x21 0x01 ...`) and activates the single-leader guard in Stream 2: for every other input `i != OP_INPUTINDEX` sharing the identical `OP_UTXOBYTECODE`, `tx_builder` enforces `len(OP_INPUTBYTECODE(i)) < 320`.
+- **Why `< 320` guarantees a unique, non-malleable follower script:** Any valid Path `<0>` or `<1>` leader pushes at least `flag_msg` (`34B`) + `tx_builder` (`320B`) + `redeemScript` (`>= 221B`) = `>= 575B`, while any Path `<2>` follower is `235B`–`237B` (remaining `< 320B` for any customized `redeemScript <= 311B`). Thus at most one leader per `scriptPubKey` can exist when `tx_flags == 0x01` (blocking dual-leader `leader_idx` malleability and mixed `0x01`/`0x00` leaders). Under `SIGPUSHONLY`, `MINIMALDATA`, and `CLEANSTACK`, no follower can prepend a spoofed `0x2101` push, so every follower's `scriptSig` (`[pushNum(sole_leader_idx), 0x52, pushBytes(redeem)]`) is completely deterministic and non-malleable against classical third parties. Multiple distinct vault addresses can each aggregate their own UTXOs in the same transaction without interfering.
+- **Post-quantum DSProofs (DSP v2):** Conflicts on a **leader** outpoint are **O(1)** (`curr_txhash || LE5(curr_vout)` appears in the 164B top-level preimage alongside opaque `in_hash`, `prevout_hash`, and `out_hash`). Conflicts on a **follower** outpoint are **O(N)** (`42B/input`), requiring only Stream 1's wire records to reconstruct `in_hash` and prove outpoint membership while keeping `prevout_hash` and `out_hash` as opaque 32-byte hashes.
+
+### Multi-Input Fan-In Benchmark (`BCH_2026_05` Standard Relay)
+
+Measured in [templates/hybrid-schnorr-slhdsa-128s-agg.template.test.mjs](templates/hybrid-schnorr-slhdsa-128s-agg.template.test.mjs) across BCH-only `P2SH32` inputs (`231B` `redeemScript`, 1 output) using real `prevout_0`, `tx_builder`, `hybrid_cds_prefix`, and 64B Schnorr `OP_CHECKDATASIGVERIFY`, with projected SLH-DSA-128s averages at `L = 10,000B` (`opCostLimit = 8,032,800`, `hashLimit = 5,020`, `slhdsa_cds_body` avg `~6,960,000` `opCost` / `~4,325` hash iters, WOTS+ sigma `~127k` `opCost` / `~159` hash iters):
+
+| Inputs (N) | Wrapper opCost | Wrapper Hash Iters | Follower opCost / Hash | Est. SLH TX Size | Proj. SLH Avg opCost | opCost Headroom | Proj. SLH Avg Hash | Hash Headroom |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| 1 | 94,021 | 38 | 0 / 0 | ~10.1 KB | 7,054,021 | +978,779 | 4,363 | +657 |
+| 10 | 180,102 | 50 | 27,260 / 5 | ~12.6 KB | 7,140,102 | +892,698 | 4,375 | +645 |
+| 23 | 321,858 | 66 | 27,260 / 5 | ~16.2 KB | 7,281,858 | +750,942 | 4,391 | +629 |
+| 24 | 334,919 | 69 | 27,260 / 5 | ~16.4 KB | 7,294,919 | +737,881 | 4,394 | +626 |
+| 50 | 602,087 | 104 | 27,260 / 5 | ~23.6 KB | 7,562,087 | +470,713 | 4,429 | +591 |
+| 75 | 861,738 | 137 | 27,260 / 5 | ~30.5 KB | 7,821,738 | +211,062 | 4,462 | +558 |
+| 90 | 1,016,778 | 157 | 27,260 / 5 | ~34.7 KB | 7,976,778 | +56,022 | 4,482 | +538 |
+| 100 | 1,121,310 | 172 | 27,260 / 5 | ~37.4 KB | 8,081,310 | -48,510 | 4,497 | +523 |
+
+With SLH-DSA-128s, `opCost` (rather than `hashDigestIterations` or 100 KB TX size) sets the fan-in ceiling: **75 inputs** consolidate comfortably with `>210k` `opCost` headroom (~95% first-try pass rate before `opt_rand` reroll), and **90–95+ inputs** succeed with hedged `opt_rand` rerolls (`1–3` tries). Lower-`opCost` PQ plug-ins scale linearly past 200+ inputs (~65 KB TX size).
+
+### Canonical Aggregating Module Registry and Reserved Function IDs
+
+PQ plug-ins plugged into `plugin_main_pq_cds_body` or `plugin_esc_pq_cds_body` must avoid the wrapper's five 1-byte reserved function IDs **`<1>..<5>`** (`0x01` branch CDS body, `0x02` `tx_builder`, `0x03` `s16_flush`, `0x04` `tok_in_prefix`, `0x05` `tok_out_prefix`) and use a dedicated multi-byte namespace (such as `'SLH' || byte`).
+
+| Module | Size | Canonical SHA-256 | Role |
+| --- | --- | --- | --- |
+| hybrid_cds_prefix | 42B | 0xeaa3469ae590ac6e82f8547ce9e8157b93d4894d182b280671762c05650b41d2 | Zero-OP_CHECKSIG (4 -> 3) CDS prefix; both legs sign SHA256(msg) |
+| s16_flush | 11B | 0x10b4bfca83fc13da764f7784befb79d1d4259f16c79006a3464a49c6c1381b3c | Fn <3>: SHA256-S16 1,015B block flush helper |
+| tok_in_prefix | 32B | 0x13d7c3c071f49869874958c06820c8e14e029c2d608fd879042405237d5c789f | Fn <4>: 114B token prevout prefix builder |
+| tok_out_prefix | 30B | 0x5de41566341a9a71139533fa2510cbf08e6a896e370b0628eaad1b80f3e1a99e | Fn <5>: 114B token output prefix builder |
+| tx_builder | 317B | 0x9580fcfdb55bd446e63cc528390b3fdb165f6051dccd61f5bdfbdd4328e2d9c4 | Fn <2>: 3-stream SHA256-S16 'HYB-AGG\x01' commitment + <320B guard |
+| verifier_body (agg CDS) | 656B | 0x031db1f661fdd56d13be449fdae0375df60a11a5b937f3ba8460b6bd17453df1 | Lazy-loaded 1-shot (3 -> 1): <0x08> \|\| hybrid_cds_prefix \|\| slhdsa_cds_body |
+| slhdsa_cds_body | 613B | 0x8ecc835c00c712cdccd365813294507f90388f3a255c30a486b23dd2f44b5b37 | Shared unchanged from rev3.0 Canonical Module Registry |
+
+### Aggregating Signer Obligations
+
+1. **Enforce the CashTokens introspection refusal rule on *both* Hybrid and Escape spends** (identical to the rule stated under [`escape_builder`](#full-transaction-migration-escape-builder-escape_builder-118b-hyb-migx02)).
+2. **Choose `tx_flags`:** Use `0x00` for single-input spends; use `0x01` only when consolidating multiple UTXOs of the same `scriptPubKey` under a single designated `leader_idx`, unlocking every other same-`scriptPubKey` input with `[pushNum(leader_idx), <2>, pushBytes(redeem)]`.
+3. **Sign the exact branch digest:** Compute `hyb_agg_digest` (`164B` preimage). On the **Hybrid** branch (`<1>`), compute `M = SHA256(hyb_agg_digest)`, sign `M` with both 64B BCH Schnorr (`secp_sig`) and FIPS 205 Pure SLH-DSA-SHA2-128s (`slhdsa_sig`), and pack `compound_sig = 0x40 || secp_sig || slhdsa_sig` (no `ht` byte). On the **Escape** branch (`<0>`), sign `hyb_agg_digest` directly with `esc_sk`.
+4. **Local VM evaluation:** Evaluate the leader input against `BCH_2026_05` standard relay limits before broadcast; at high fan-in (`N >= 70`), re-sign with fresh `opt_rand` if WOTS+ pushes `opCost` above `8,032,800`.
+
 ## Revisions
+
+**Revision 3.1**
+- Added [Appendix C](#appendix-c--standalone-high-fan-in-aggregating-receiver-vault-hyb-aggx01): standalone `231B` 3-way `P2SH32` high-fan-in aggregating receiver vault (`'HYB-AGG\x01'`) with zero `OP_CHECKSIG` across all paths, `42B` `hybrid_cds_prefix`, `317B` 3-stream `SHA256-S16` `tx_builder`, sole-leader `<320B` uniqueness guard, opt-in `~276B` follower aggregation (~75–90+ SLH-DSA inputs per standard transaction), canonical module digests, `.check.mjs` verifier, and VM test/benchmark suite.
 
 **Revision 3.0** (tags: [Gitlab](https://gitlab.com/0353F40E/pqcash/-/tags/rev3.0), [Github](https://github.com/A60AB5450353F40E/pqcash/releases/tag/rev3.0))
 - Introduced the universal, scheme-agnostic `317B` `P2SH32` wrapper (`305B` without filler checks) with parameterized `P2SH32`/`P2SH20` self-pinning (`param_p2sh_self_pin`), strict `{0, 1}` branch routing (`OP_DUP OP_SIZE OP_EQUALVERIFY OP_IF`), `P2PKH32` (`OP_HASH256`) key authentication, and MAST lazy loading (`'HYB-CDS'`, `'ESC-BLD'`, `'ESC-CDS'`) on both branches.
