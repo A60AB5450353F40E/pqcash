@@ -1,4 +1,4 @@
-// Verifies lengths, structure, and pinned SHA-256 digests for the unified v4 PQ vault template.
+// Verifies lengths, exact shell bytes, and pinned SHA-256 of bytecode digests for the unified v4 PQ vault template.
 // Prerequisites: npm i @bitauth/libauth@next
 // Usage: node templates/pq-vault-v4-slhdsa-128s.template.check.mjs
 import { readFileSync } from 'node:fs';
@@ -9,6 +9,13 @@ const TEMPLATE_URL = new URL(
   './pq-vault-v4-slhdsa-128s.template.json',
   import.meta.url,
 );
+
+// Exact fixed bytes of the 57B v4 outer shell around the 32B leader_router_hash (pins all constants)
+const SHELL_PREFIX_HEX = '748c6376a820';
+const SHELL_SUFFIX_HEX = '885689568a6776c7c0c788ca517f75014f8768';
+// Normalized push-stripped pattern fingerprint (for node-RPC / indexer pattern recognition only)
+const V4_SHELL_PATTERN_FINGERPRINT =
+  '226a2d234c3da3b2d0016c80d2c0e27ddbd0577da00e8735f412df7331f4f8bd';
 
 const PINNED = {
   cs_cds_tail: {
@@ -71,7 +78,7 @@ const HELPER_LENS = {
 
 const raw = JSON.parse(readFileSync(TEMPLATE_URL, 'utf8'));
 
-// Populate dummy 33B secp_pk and 32B pq_pk solely to verify populated router_b (143B) and router_c (81B) sizes
+// Populate dummy 33B secp_pk and 32B pq_pk solely to verify populated router_b (151B) and router_c (89B) sizes
 const dummySecp = '02' + '11'.repeat(32);
 const dummyPq = '22'.repeat(32);
 const compiler = libauth.walletTemplateToCompilerBCH({
@@ -94,6 +101,10 @@ const compile = (scriptId) => {
 
 const hex = libauth.binToHex;
 const sha256Hex = (b) => '0x' + hex(libauth.sha256.hash(b));
+const isExactV4Shell = (b) =>
+  b.length === 57 &&
+  hex(b.slice(0, 6)) === SHELL_PREFIX_HEX &&
+  hex(b.slice(38)) === SHELL_SUFFIX_HEX;
 
 const compiled = Object.fromEntries(
   [
@@ -139,12 +150,14 @@ const structure = {
   p2shTypes: ['prevout_a', 'prevout_b', 'prevout_c'].every((id) =>
     ['p2sh32', 'p2sh20'].includes(raw.scripts[id].lockingType),
   ),
-  shellsLen57:
-    compiled._redeem_a.length === 57 &&
-    compiled._redeem_b.length === 57 &&
-    compiled._redeem_c.length === 57,
-  identicalShellPattern:
-    fpA.fingerprint === fpB.fingerprint && fpB.fingerprint === fpC.fingerprint,
+  exactV4Shells:
+    isExactV4Shell(compiled._redeem_a) &&
+    isExactV4Shell(compiled._redeem_b) &&
+    isExactV4Shell(compiled._redeem_c),
+  shellPatternFingerprintOk:
+    fpA.fingerprint === V4_SHELL_PATTERN_FINGERPRINT &&
+    fpB.fingerprint === V4_SHELL_PATTERN_FINGERPRINT &&
+    fpC.fingerprint === V4_SHELL_PATTERN_FINGERPRINT,
   routerLens:
     compiled.router_a.length === 169 &&
     compiled.router_b.length === 151 &&
@@ -167,7 +180,7 @@ const ok =
 console.log({
   ok,
   shellLen: compiled._redeem_a.length,
-  shellFingerprint: '0x' + fpA.fingerprint,
+  shellPatternFingerprint: '0x' + fpA.fingerprint,
   routerLens: {
     router_a: compiled.router_a.length,
     router_b: compiled.router_b.length,

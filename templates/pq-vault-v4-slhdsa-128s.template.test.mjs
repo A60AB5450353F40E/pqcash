@@ -584,12 +584,12 @@ const destLock = v.lockC;
   tx1.inputs[0].unlockingBytecode = concat(Uint8Array.of(0x4f), baseUnlock);
   assert.notEqual(vm.verify({ inputIndex: 0, sourceOutputs: src1, transaction: tx1 }), true, 'injected <-1> must fail CLEANSTACK');
 
-  // Mixed Profile B classical leader (271B) + Escape tx_builder leader rejected by <64B guard
+  // Mixed Profile B classical leader (279B) + Escape tx_builder leader rejected by <64B guard
   const tx2 = { version: 2, locktime: 0, inputs: [makeInput(31), makeInput(32)], outputs: [plainOut(destLock, 199000n)] };
   const src2 = [plainOut(v.lockB), plainOut(v.lockB)];
   tx2.inputs[0].unlockingBytecode = v.signEscapeTxBuilder({ profile: 'B', tx: tx2, sourceOutputs: src2, inputIndex: 0, agg: true }).unlockingBytecode;
   tx2.inputs[1].unlockingBytecode = v.signBClassical({ tx: tx2, sourceOutputs: src2, inputIndex: 1, ht: 0x61 });
-  assert.notEqual(vm.verify({ inputIndex: 0, sourceOutputs: src2, transaction: tx2 }), true, '<64B guard must reject 271B Profile B classical co-leader');
+  assert.notEqual(vm.verify({ inputIndex: 0, sourceOutputs: src2, transaction: tx2 }), true, '<64B guard must reject 279B Profile B classical co-leader');
 }
 
 // Real slhdsa_cds_body integration smoke test (Fn <1>..<7> + 'SLH'||0x00..0x11 coexistence + exact L sizing)
