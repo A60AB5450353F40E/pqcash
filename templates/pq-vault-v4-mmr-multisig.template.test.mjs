@@ -103,6 +103,13 @@ const buildMmr = (lockingScripts) => {
 
 const raw = JSON.parse(readFileSync(TEMPLATE_URL, 'utf8'));
 const vm = await libauth.createVirtualMachineBch2026();
+const msWitnessPin = (() => {
+  const r = libauth
+    .walletTemplateToCompilerBCH(raw)
+    .generateBytecode({ scriptId: 'ms_witness_pin', data: {} });
+  if (!r.success) throw new Error(`ms_witness_pin: ${JSON.stringify(r.errors)}`);
+  return r.bytecode;
+})();
 
 // Unique spendable 35B P2SH32 mock co-signer locks (<seed> OP_DROP <1>)
 const makeSigner = (seed) => {
@@ -110,6 +117,24 @@ const makeSigner = (seed) => {
   return {
     lock: concat(unhex('aa20'), hash256(redeem), unhex('87')),
     unlock: pushBytes(redeem),
+  };
+};
+
+// Mock spend-script-capable co-signer executing N back-to-back ms_witness_pin calls
+const makePinningSigner = (seed, pinCount = 1) => {
+  const pins = Array.from({ length: pinCount }, () => msWitnessPin);
+  const redeem = concat(pushNum(seed), unhex('75'), ...pins, Uint8Array.of(0x51));
+  return {
+    lock: concat(unhex('aa20'), hash256(redeem), unhex('87')),
+    // pairs: [{ leaderUnlock, leaderIdx }] executed top-of-stack first (last pair popped first)
+    unlock: (pairs) =>
+      concat(
+        ...pairs.flatMap(({ leaderUnlock, leaderIdx }) => [
+          pushBytes(sha256(leaderUnlock)),
+          pushNum(leaderIdx),
+        ]),
+        pushBytes(redeem),
+      ),
   };
 };
 
@@ -164,9 +189,11 @@ const makeMultisig = (m, signers) => {
   return { mmr, redeem, router, lock, unlockLeader, unlockFollower };
 };
 
-const verifyTx = (tx, sourceOutputs, label) => {
-  const res = vm.verify({ inputIndex: 0, sourceOutputs, transaction: tx });
-  assert.equal(res, true, `${label} failed: ${res}`);
+const verifyAll = (tx, sourceOutputs, label) => {
+  for (let i = 0; i < tx.inputs.length; i++) {
+    const res = vm.verify({ inputIndex: i, sourceOutputs, transaction: tx });
+    assert.equal(res, true, `${label} input ${i} failed: ${res}`);
+  }
 };
 
 const evalMetrics = (tx, sourceOutputs, inputIndex) => {
@@ -209,7 +236,7 @@ const evalMetrics = (tx, sourceOutputs, inputIndex) => {
     { leafIdx: 2, sibIdx: 3 },
   ]);
   tx.inputs[1].unlockingBytecode = ms.unlockFollower(0);
-  verifyTx(tx, src, '2-of-3 + follower');
+  verifyAll(tx, src, '2-of-3 + follower');
 
   // 3-of-11 (binary 1011 -> peaks of heights 3, 1, 0: pick leaves 3, 9, 10)
   const s11 = Array.from({ length: 11 }, (_, i) => makeSigner(100 + i));
@@ -236,7 +263,7 @@ const evalMetrics = (tx, sourceOutputs, inputIndex) => {
     { leafIdx: 9, sibIdx: 2 },
     { leafIdx: 10, sibIdx: 3 },
   ]);
-  verifyTx(tx11, src11, '3-of-11');
+  verifyAll(tx11, src11, '3-of-11');
 
   // 2-of-8 (power of 2, single peak)
   const s8 = Array.from({ length: 8 }, (_, i) => makeSigner(200 + i));
@@ -252,7 +279,7 @@ const evalMetrics = (tx, sourceOutputs, inputIndex) => {
     { leafIdx: 0, sibIdx: 1 },
     { leafIdx: 7, sibIdx: 2 },
   ]);
-  verifyTx(tx8, src8, '2-of-8');
+  verifyAll(tx8, src8, '2-of-8');
 
   // Weighted 3-of-5 (signer A holds leaves 0 & 1 -> weight 2 from a single co-signer input!)
   const aSigner = makeSigner(300);
@@ -271,10 +298,120 @@ const evalMetrics = (tx, sourceOutputs, inputIndex) => {
     { leafIdx: 1, sibIdx: 1 },
     { leafIdx: 2, sibIdx: 2 },
   ]);
-  verifyTx(txW, srcW, 'weighted 3-of-5');
+  verifyAll(txW, srcW, 'weighted 3-of-5');
 }
 
-// 2. Minimal negative checks (co-signer inputs 1 & 2 are valid so failure is strictly on input 0)
+// 2. Generalized ms_witness_pin (35B): single-vault anti-malleation & sequential 2-vault composability
+{
+  const p0 = makePinningSigner(400, 1);
+  const p1 = makePinningSigner(401, 1);
+  const p2 = makePinningSigner(402, 1);
+  const ms = makeMultisig(2, [p0, p1, p2]);
+  const leaderUnlock = ms.unlockLeader([
+    { leafIdx: 0, sibIdx: 2 },
+    { leafIdx: 2, sibIdx: 3 },
+  ]);
+  const makePinTx = (in0Unlock, in1Unlock) => ({
+    version: 2,
+    locktime: 0,
+    inputs: [
+      makeInput(50, in0Unlock),
+      makeInput(51, in1Unlock),
+      makeInput(52, p0.unlock([{ leaderUnlock, leaderIdx: 1 }])),
+      makeInput(53, p2.unlock([{ leaderUnlock, leaderIdx: 1 }])),
+    ],
+    outputs: [plainOut(p0.lock, 399000n)],
+  });
+  const src = [
+    plainOut(ms.lock),
+    plainOut(ms.lock),
+    plainOut(p0.lock),
+    plainOut(p2.lock),
+  ];
+
+  // Valid: follower at 0, pinned leader at 1, co-signers at 2 & 3
+  verifyAll(makePinTx(ms.unlockFollower(1), leaderUnlock), src, 'ms_witness_pin valid');
+
+  // Malleation 1: promoting follower at input 0 into a duplicate leader (>= 64B) is blocked
+  assert.notEqual(
+    vm.verify({
+      inputIndex: 2,
+      sourceOutputs: src,
+      transaction: makePinTx(leaderUnlock, leaderUnlock),
+    }),
+    true,
+    'ms_witness_pin must reject duplicate leader on follower slot',
+  );
+
+  // Malleation 2: swapping leader & follower slots is blocked
+  assert.notEqual(
+    vm.verify({
+      inputIndex: 2,
+      sourceOutputs: src,
+      transaction: makePinTx(leaderUnlock, ms.unlockFollower(0)),
+    }),
+    true,
+    'ms_witness_pin must reject swapped leader/follower',
+  );
+
+  // Malleation 3: altering leader scriptSig (different sib_idx/subset) is blocked
+  const altLeader = ms.unlockLeader([
+    { leafIdx: 0, sibIdx: 3 },
+    { leafIdx: 2, sibIdx: 2 },
+  ]);
+  assert.notEqual(
+    vm.verify({
+      inputIndex: 2,
+      sourceOutputs: src,
+      transaction: makePinTx(ms.unlockFollower(1), altLeader),
+    }),
+    true,
+    'ms_witness_pin must reject mutated leader scriptSig',
+  );
+
+  // Sequential 2-vault pinning (multi-vault / nested multisig composability)
+  const q0 = makePinningSigner(500, 2);
+  const q1 = makePinningSigner(501, 2);
+  const q2 = makePinningSigner(502, 2);
+  const msA = makeMultisig(2, [q0, q1, q2]);
+  const msB = makeMultisig(2, [q2, q0, q1]); // distinct vault & MMR
+  const leadA = msA.unlockLeader([
+    { leafIdx: 0, sibIdx: 4 },
+    { leafIdx: 1, sibIdx: 5 },
+  ]);
+  const leadB = msB.unlockLeader([
+    { leafIdx: 1, sibIdx: 4 },
+    { leafIdx: 2, sibIdx: 5 },
+  ]);
+  const pinPairs = [
+    { leaderUnlock: leadA, leaderIdx: 0 },
+    { leaderUnlock: leadB, leaderIdx: 2 },
+  ];
+  const tx2v = {
+    version: 2,
+    locktime: 0,
+    inputs: [
+      makeInput(60, leadA),
+      makeInput(61, msA.unlockFollower(0)),
+      makeInput(62, leadB),
+      makeInput(63, msB.unlockFollower(2)),
+      makeInput(64, q0.unlock(pinPairs)),
+      makeInput(65, q1.unlock(pinPairs)),
+    ],
+    outputs: [plainOut(q0.lock, 599000n)],
+  };
+  const src2v = [
+    plainOut(msA.lock),
+    plainOut(msA.lock),
+    plainOut(msB.lock),
+    plainOut(msB.lock),
+    plainOut(q0.lock),
+    plainOut(q1.lock),
+  ];
+  verifyAll(tx2v, src2v, 'ms_witness_pin sequential 2-vault');
+}
+
+// 3. Minimal negative checks on router_ms (co-signer inputs 1 & 2 are valid so failure is strictly on input 0)
 {
   const signers = [1, 2, 3].map(makeSigner);
   const ms = makeMultisig(2, signers);
@@ -302,9 +439,9 @@ const evalMetrics = (tx, sourceOutputs, inputIndex) => {
   fail(ms.unlockLeader([{ leafIdx: 0, sibIdx: 1, proofOverride: concat(ms.mmr.prove(0), Uint8Array.of(0)) }, { leafIdx: 2, sibIdx: 2 }]), 'trailing proof byte');
   fail(ms.unlockLeader([{ leafIdx: 0, sibIdx: 1 }, { leafIdx: 2, sibIdx: 2 }], { includeNeg1: false }), 'missing <-1>');
 }
-console.log('PASS: MMR multisig positive, weighted & negative vectors');
+console.log('PASS: MMR multisig positive, weighted, ms_witness_pin & negative vectors');
 
-// 3. VM Limit Boundary Benchmark across (M, N) — worst-case leaves in tallest mountain
+// 4. VM Limit Boundary Benchmark across (M, N) — worst-case leaves in tallest mountain
 const rows = [];
 for (const [m, n] of [
   [2, 3],
@@ -337,7 +474,7 @@ for (const [m, n] of [
     Array.from({ length: m }, (_, k) => ({ leafIdx: k, sibIdx: k + 2 })),
   );
   tx.inputs[1].unlockingBytecode = ms.unlockFollower(0);
-  verifyTx(tx, src, `bench-${m}-of-${n}`);
+  verifyAll(tx, src, `bench-${m}-of-${n}`);
   const lm = evalMetrics(tx, src, 0);
   const fm = evalMetrics(tx, src, 1);
   rows.push({
