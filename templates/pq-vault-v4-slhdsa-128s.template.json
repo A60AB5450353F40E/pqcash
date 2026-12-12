@@ -17,7 +17,7 @@
       "name": "Debug Stub (Profile A: Follower)"
     },
     "debug_b_classical": {
-      "description": "Profile B Classical Schnorr leader (271B unlock / 312B wire)",
+      "description": "Profile B Classical Schnorr leader (271B unlock / 314B wire w/ <-1>; 270B / 313B w/o)",
       "name": "Debug Stub (Profile B: Classical Leader)"
     },
     "debug_b_escape_agg": {
@@ -45,17 +45,17 @@
     "prevout_a": {
       "lockingType": "p2sh32",
       "name": "Layer 1: prevout_a — Profile A Shell (57B P2SH32 / sole-owner P2SH20)",
-      "script": "// Immutable 57B outer shell (zero altstack; switch lockingType to 'p2sh20' for sole-owner legacy compat).\n//   Follower (depth = 1): [leader_idx] -> 59B unlock (100B wire for leader_idx <= 16)\n//   Leader   (depth > 1): [(<-1>), ...args..., spend_script, sig, pk, cds_body, sel, router_a]\nOP_DEPTH OP_1SUB OP_IF\n  OP_DUP OP_SHA256 param_router_a_hash OP_EQUALVERIFY\n  <6> OP_DEFINE <6> OP_INVOKE\nOP_ELSE\n  OP_DUP OP_UTXOBYTECODE OP_INPUTINDEX OP_UTXOBYTECODE OP_EQUALVERIFY\n  OP_INPUTBYTECODE <1> OP_SPLIT OP_DROP <0x4f> OP_EQUAL\nOP_ENDIF"
+      "script": "// Immutable 57B outer shell (zero altstack; P2SH32 = 128-bit PQ; 'p2sh20' is sole-owner legacy compat only, 80-bit Grover).\n//   Follower (depth = 1): [leader_idx] -> 59B unlock (100B wire for leader_idx <= 16)\n//   Leader   (depth > 1): [(<-1>), ...args..., spend_script, sig, pk, cds_body, sel, router_a]\nOP_DEPTH OP_1SUB OP_IF\n  OP_DUP OP_SHA256 param_router_a_hash OP_EQUALVERIFY\n  <6> OP_DEFINE <6> OP_INVOKE\nOP_ELSE\n  OP_DUP OP_UTXOBYTECODE OP_INPUTINDEX OP_UTXOBYTECODE OP_EQUALVERIFY\n  OP_INPUTBYTECODE <1> OP_SPLIT OP_DROP <0x4f> OP_EQUAL\nOP_ENDIF"
     },
     "prevout_b": {
       "lockingType": "p2sh32",
       "name": "Layer 1: prevout_b — Profile B Shell (57B P2SH32 / sole-owner P2SH20)",
-      "script": "// Immutable 57B outer shell (identical bytecode to prevout_a, committing to router_b).\n//   Follower (depth = 1): [leader_idx] -> 59B unlock (100B wire for leader_idx <= 16)\n//   Main     (sel = <1>): [(<-1> iff ht in {0x41,0x61}), secp_sig_ht, <1>, router_b]\n//   Escape   (sel = <0>): [(<-1>), ...args..., spend_script, esc_sig, esc_pk, esc_cds_body, <0>, router_b]\nOP_DEPTH OP_1SUB OP_IF\n  OP_DUP OP_SHA256 param_router_b_hash OP_EQUALVERIFY\n  <6> OP_DEFINE <6> OP_INVOKE\nOP_ELSE\n  OP_DUP OP_UTXOBYTECODE OP_INPUTINDEX OP_UTXOBYTECODE OP_EQUALVERIFY\n  OP_INPUTBYTECODE <1> OP_SPLIT OP_DROP <0x4f> OP_EQUAL\nOP_ENDIF"
+      "script": "// Immutable 57B outer shell (identical bytecode to prevout_a, committing to router_b; 'p2sh20' is sole-owner only, 80-bit Grover).\n//   Follower (depth = 1): [leader_idx] -> 59B unlock (100B wire for leader_idx <= 16)\n//   Main     (sel = <1>): [(<-1> iff ht in {0x41,0x61}), secp_sig_ht, <1>, router_b]\n//   Escape   (sel = <0>): [(<-1>), ...args..., spend_script, esc_sig, esc_pk, esc_cds_body, <0>, router_b]\nOP_DEPTH OP_1SUB OP_IF\n  OP_DUP OP_SHA256 param_router_b_hash OP_EQUALVERIFY\n  <6> OP_DEFINE <6> OP_INVOKE\nOP_ELSE\n  OP_DUP OP_UTXOBYTECODE OP_INPUTINDEX OP_UTXOBYTECODE OP_EQUALVERIFY\n  OP_INPUTBYTECODE <1> OP_SPLIT OP_DROP <0x4f> OP_EQUAL\nOP_ENDIF"
     },
     "prevout_c": {
       "lockingType": "p2sh32",
       "name": "Layer 1: prevout_c — Profile C Shell (57B P2SH32 / sole-owner P2SH20)",
-      "script": "// Immutable 57B outer shell (identical bytecode to prevout_a, committing to router_c).\n//   Follower (depth = 1): [leader_idx] -> 59B unlock (100B wire for leader_idx <= 16)\n//   Leader   (depth > 1): [(<-1>), ...args..., spend_script, pq_sig, pq_cds_body, router_c]\nOP_DEPTH OP_1SUB OP_IF\n  OP_DUP OP_SHA256 param_router_c_hash OP_EQUALVERIFY\n  <6> OP_DEFINE <6> OP_INVOKE\nOP_ELSE\n  OP_DUP OP_UTXOBYTECODE OP_INPUTINDEX OP_UTXOBYTECODE OP_EQUALVERIFY\n  OP_INPUTBYTECODE <1> OP_SPLIT OP_DROP <0x4f> OP_EQUAL\nOP_ENDIF"
+      "script": "// Immutable 57B outer shell (identical bytecode to prevout_a, committing to router_c; 'p2sh20' is sole-owner only, 80-bit Grover).\n//   Follower (depth = 1): [leader_idx] -> 59B unlock (100B wire for leader_idx <= 16)\n//   Leader   (depth > 1): [(<-1>), ...args..., spend_script, pq_sig, pq_cds_body, router_c]\nOP_DEPTH OP_1SUB OP_IF\n  OP_DUP OP_SHA256 param_router_c_hash OP_EQUALVERIFY\n  <6> OP_DEFINE <6> OP_INVOKE\nOP_ELSE\n  OP_DUP OP_UTXOBYTECODE OP_INPUTINDEX OP_UTXOBYTECODE OP_EQUALVERIFY\n  OP_INPUTBYTECODE <1> OP_SPLIT OP_DROP <0x4f> OP_EQUAL\nOP_ENDIF"
     },
 
     "router_a": {
@@ -64,7 +64,7 @@
     },
     "router_b": {
       "name": "Layer 2: Profile B Router — Schnorr OR PQ Escape (143B w/ 33B secp_pk, Fn <6>)",
-      "script": "// Classical daily spends + stateless PQ escape (esc_pk stays hidden behind HASH256 on classical spends).\n// Main   (sel = <1>): [(<-1> iff ht in {0x41, 0x61}), secp_sig_ht, <1>]\n//   Requires <-1> iff ht == 0x41 or 0x61 (SIGHASH_ALL [| UTXOS]); forbids <-1> on all other flags.\n// Escape (sel = <0>): [(<-1>), ...args..., spend_script, esc_sig, esc_pk, esc_cds_body, <0>]\nOP_DUP OP_SIZE OP_EQUALVERIFY OP_IF\n  OP_DUP OP_SIZE OP_1SUB OP_SPLIT OP_NIP OP_TOALTSTACK\n  param_secp_pk OP_CHECKSIGVERIFY\n  OP_FROMALTSTACK <0xdf> OP_AND <0x41> OP_EQUAL OP_IF\n    <-1> OP_EQUALVERIFY\n  OP_ENDIF\nOP_ELSE\n  OP_DUP OP_SHA256 param_esc_cds_hash OP_EQUALVERIFY\n  <1> OP_DEFINE\n  OP_DUP OP_HASH256 param_esc_pk_hash OP_EQUALVERIFY\n  OP_ROT OP_DUP <2> OP_DEFINE\n  OP_SWAP <1> OP_INVOKE OP_VERIFY\n  <2> OP_INVOKE\nOP_ENDIF\n<1>"
+      "script": "// Classical daily spends + stateless PQ escape (esc_pk stays hidden behind HASH256 on classical spends).\n// Main   (sel = <1>): [(<-1> iff ht in {0x41, 0x61}), secp_sig_ht, <1>]\n//   Requires <-1> iff ht == 0x41 or 0x61 (SIGHASH_ALL [| UTXOS]); forbids <-1> on all other flags.\n//   Wallet note: signing with 0x41/0x61 implicitly authorizes all same-scriptPubKey follower inputs in the TX;\n//   put at most one <-1> leader per scriptPubKey in a TX to avoid follower leader_idx malleability.\n// Escape (sel = <0>): [(<-1>), ...args..., spend_script, esc_sig, esc_pk, esc_cds_body, <0>]\nOP_DUP OP_SIZE OP_EQUALVERIFY OP_IF\n  OP_DUP OP_SIZE OP_1SUB OP_SPLIT OP_NIP OP_TOALTSTACK\n  param_secp_pk OP_CHECKSIGVERIFY\n  OP_FROMALTSTACK <0xdf> OP_AND <0x41> OP_EQUAL OP_IF\n    <-1> OP_EQUALVERIFY\n  OP_ENDIF\nOP_ELSE\n  OP_DUP OP_SHA256 param_esc_cds_hash OP_EQUALVERIFY\n  <1> OP_DEFINE\n  OP_DUP OP_HASH256 param_esc_pk_hash OP_EQUALVERIFY\n  OP_ROT OP_DUP <2> OP_DEFINE\n  OP_SWAP <1> OP_INVOKE OP_VERIFY\n  <2> OP_INVOKE\nOP_ENDIF\n<1>"
     },
     "router_c": {
       "name": "Layer 2: Profile C Router — Single-Leg Pure PQ (81B w/ 32B pq_pk, Fn <6>)",
@@ -111,10 +111,12 @@
       "script": "</* ScriptNum index of the sole same-scriptPubKey <-1> leader input */> // [[ leader_idx ]]"
     },
     "input_b_classical": {
-      "passes": ["debug_b_classical"],
-      "name": "Unlock (Profile B): Classical Schnorr Leader (271B Unlock / 312B Wire)",
-      "unlocks": "prevout_b",
-      "script": "<-1> // Required iff ht in {0x41, 0x61}; omit for all other sighash flags\n</* secp_sig_ht (65B BCH Schnorr || ht; scriptCode = router_b) */> // [[ secp_sig_ht ]]\n<1> // [[ sel_classical ]]\n<router_b> // [[ leader_router ]]"
+      "passes": [
+        "debug_b_classical"
+      ],
+      "name": "Unlock (Profile B): Classical Schnorr Leader (271B Unlock / 314B Wire)",
+      "script": "<-1> // Required iff ht in {0x41, 0x61} (implicitly authorizes same-scriptPubKey followers); omit for all other sighash flags\n</* secp_sig_ht (64B BCH Schnorr or DER ECDSA || ht; scriptCode = router_b) */> // [[ secp_sig_ht ]]\n<1> // [[ sel_classical ]]\n<router_b> // [[ leader_router ]]",
+      "unlocks": "prevout_b"
     },
     "input_b_escape_agg": {
       "passes": ["debug_b_escape_agg"],
@@ -153,7 +155,7 @@
     },
     "param_filler_size": {
       "name": "Param (Spend-Time): Filler Size F",
-      "script": "// Spend-time VM budget filler length (NOT committed in prevout_* or router_*).\n// 800B gives >3.5 sigma hash headroom for cs_cds_tail; set F to hit L = 10,000B exact for max tx_builder opCost fan-in.\n<800>"
+      "script": "// Spend-time VM budget filler length (NOT committed in prevout_* or router_*).\n// 800B gives >3.5 sigma hash headroom for cs_cds_tail (fits all default unlocks; cap at <= 763B if pairing Profile A Hybrid with tx_builder).\n// Set F to hit L = 10,000B exact for max tx_builder opCost fan-in.\n<800>"
     },
     "filler_check": {
       "name": "Spend-Time Helper: Non-Malleable Filler Check",
