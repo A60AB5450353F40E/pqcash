@@ -78,14 +78,12 @@ const HELPER_LENS = {
 
 const raw = JSON.parse(readFileSync(TEMPLATE_URL, 'utf8'));
 
-// Populate dummy 33B secp_pk and 32B pq_pk solely to verify populated router_b (151B) and router_c (89B) sizes
-const dummySecp = '02' + '11'.repeat(32);
+// Populate dummy 32B pq_pk solely to verify populated router_c (89B) size
 const dummyPq = '22'.repeat(32);
 const compiler = libauth.walletTemplateToCompilerBCH({
   ...raw,
   scripts: {
     ...raw.scripts,
-    param_secp_pk: { script: `<0x${dummySecp}>` },
     param_pq_pk: { script: `<0x${dummyPq}>` },
     _redeem_a: { script: raw.scripts.prevout_a.script },
     _redeem_b: { script: raw.scripts.prevout_b.script },
@@ -160,7 +158,7 @@ const structure = {
     fpC.fingerprint === V4_SHELL_PATTERN_FINGERPRINT,
   routerLens:
     compiled.router_a.length === 169 &&
-    compiled.router_b.length === 151 &&
+    compiled.router_b.length === 153 &&
     compiled.router_c.length === 89,
   slhdsaSplit:
     hex(compiled.slhdsa_cds_body) ===
