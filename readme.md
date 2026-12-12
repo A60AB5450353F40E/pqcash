@@ -9,7 +9,7 @@ We specify a 3-layer vault architecture anchored by an immutable `57`-byte `P2SH
 
 **Keywords:** Blockchain, Post-Quantum Cryptography, SLH-DSA, SPHINCS+, Hybrid Signatures, Schnorr, Cross-Input Aggregation, MAST, DSProofs, Bitcoin Cash Script.
 
-[*(link to discussion)*](https://bitcoincashresearch.org/t/2745)
+[*(link to discussion)*](https://bitcoincashresearch.org/t/universal-post-quantum-vault-architecture-and-slh-dsa-sha2-128s-verifier-in-bitcoin-cash-script/2745)
 
 ## Introduction and Design Principles
 
