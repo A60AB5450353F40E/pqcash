@@ -1,4 +1,4 @@
-**Universal Post-Quantum Vault Architecture and SLH-DSA-SHA2-128s Verifier in Bitcoin Cash Script**
+# Universal Post-Quantum Vault Architecture and SLH-DSA-SHA2-128s Verifier in Bitcoin Cash Script
 
     Author: bitcoincashautist, mainnet_pat
     Last Edit Date: 2026-12-12 (revision 4.1)
