@@ -1,6 +1,6 @@
 {
   "$schema": "https://libauth.org/schemas/wallet-template-v0.schema.json",
-  "description": "Standalone Scheme-Agnostic M-of-N MMR Proof-to-Peak Multisig Layer 2 Profile (v4.1): shares the immutable 57B v4 P2SH32/P2SH20 outer shell and 59B (100B wire) followers, authenticating M co-signer UTXO scriptPubKeys via domain-separated Merkle Mountain Range proof-to-peak verification against a flat SHA256(LE4(N_count) || peaks) commitment, paired with a 35B ms_witness_pin module for co-signer spend_scripts.",
+  "description": "Standalone Scheme-Agnostic M-of-N MMR Proof-to-Peak Multisig Layer 2 Profile (v4.1): shares the immutable 57B v4.1 P2SH32/P2SH20 outer shell and 59B (100B wire) followers, authenticating M co-signer UTXO scriptPubKeys via domain-separated Merkle Mountain Range proof-to-peak verification against a flat SHA256(LE4(N_count) || peaks) commitment, paired with a 35B ms_witness_pin module for co-signer spend_scripts.",
   "name": "Universal Post-Quantum Vault v4.1 — MMR M-of-N Multisig Profile",
   "entities": {},
   "scenarios": {
@@ -16,8 +16,8 @@
   "scripts": {
     "prevout_ms": {
       "lockingType": "p2sh32",
-      "name": "Layer 1: prevout_ms — Immutable v4 Shell (57B P2SH32 default / P2SH20 compat)",
-      "script": "// Identical immutable 57B v4 outer shell (pattern fingerprint 0x226a2d23...f8bd).\n// Default 'p2sh32' (128-bit PQ); 'p2sh20' (~80-bit Grover) requires sole ownership or a multi-party commit-reveal setup ceremony.\n//   Follower (depth = 1): [leader_idx] -> 59B unlock (100B wire for leader_idx <= 16)\n//   Leader   (depth > 1): [<-1>, sib_{M-1}, proof_{M-1}, leaf_{M-1}, ..., sib_0, proof_0, leaf_0, mmr_blob, router_ms]\nOP_DEPTH OP_1SUB OP_IF\n  OP_DUP OP_SHA256 param_router_ms_hash OP_EQUALVERIFY\n  <6> OP_DEFINE <6> OP_INVOKE\nOP_ELSE\n  OP_DUP OP_UTXOBYTECODE OP_INPUTINDEX OP_UTXOBYTECODE OP_EQUALVERIFY\n  OP_INPUTBYTECODE <1> OP_SPLIT OP_DROP <0x4f> OP_EQUAL\nOP_ENDIF"
+      "name": "Layer 1: prevout_ms — Immutable v4.1 Shell (57B P2SH32 default / P2SH20 compat)",
+      "script": "// Identical immutable 57B v4.1 outer shell (pattern fingerprint 0x226a2d23...f8bd).\n// Default 'p2sh32' (128-bit PQ); 'p2sh20' (~80-bit Grover) requires sole ownership or a multi-party commit-reveal setup ceremony.\n//   Follower (depth = 1): [leader_idx] -> 59B unlock (100B wire for leader_idx <= 16)\n//   Leader   (depth > 1): [<-1>, sib_{M-1}, proof_{M-1}, leaf_{M-1}, ..., sib_0, proof_0, leaf_0, mmr_blob, router_ms]\nOP_DEPTH OP_1SUB OP_IF\n  OP_DUP OP_SHA256 param_router_ms_hash OP_EQUALVERIFY\n  <6> OP_DEFINE <6> OP_INVOKE\nOP_ELSE\n  OP_DUP OP_UTXOBYTECODE OP_INPUTINDEX OP_UTXOBYTECODE OP_EQUALVERIFY\n  OP_INPUTBYTECODE <1> OP_SPLIT OP_DROP <0x4f> OP_EQUAL\nOP_ENDIF"
     },
     "router_ms": {
       "name": "Layer 2: MMR M-of-N Multisig Router (169B for M <= 16, Fn <6>)",

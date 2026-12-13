@@ -9,9 +9,14 @@ const TEMPLATE_URL = new URL(
   './pq-vault-v4-mmr-multisig.template.json',
   import.meta.url,
 );
+const SLH_TEMPLATE_URL = new URL(
+  './pq-vault-v4-slhdsa-128s.template.json',
+  import.meta.url,
+);
 
 const sha256 = (b) => libauth.sha256.hash(b);
 const hash256 = (b) => sha256(sha256(b));
+const rev = (b) => Uint8Array.from(b).reverse();
 const hex = libauth.binToHex;
 const unhex = libauth.hexToBin;
 
@@ -29,6 +34,63 @@ const u32le = (n) => {
   const b = new Uint8Array(4);
   new DataView(b.buffer).setUint32(0, n >>> 0, true);
   return b;
+};
+
+const u64le = (v) => {
+  const b = new Uint8Array(8);
+  new DataView(b.buffer).setBigUint64(0, BigInt(v), true);
+  return b;
+};
+
+const compactSize = (n) => {
+  if (n < 0xfd) return Uint8Array.of(n);
+  if (n <= 0xffff) return Uint8Array.of(0xfd, n & 0xff, n >> 8);
+  throw new Error(`compactSize > 65535: ${n}`);
+};
+
+const num2bin = (value, len) => {
+  const out = new Uint8Array(len);
+  if (value === 0n) return out;
+  const neg = value < 0n;
+  let abs = neg ? -value : value;
+  for (let i = 0; i < len; i++) {
+    out[i] = Number(abs & 0xffn);
+    abs >>= 8n;
+  }
+  assert.equal(abs, 0n);
+  if (neg) out[len - 1] |= 0x80;
+  return out;
+};
+
+const encodePlainTxOut = (out) =>
+  concat(u64le(out.valueSatoshis), compactSize(out.lockingBytecode.length), out.lockingBytecode);
+
+const computeSighashAllUtxosMid = ({ tx, sourceOutputs, inputIndex, scriptCode }) => {
+  const ht = 0x61;
+  const hashPrevouts = hash256(
+    concat(...tx.inputs.map((inp) => concat(rev(inp.outpointTransactionHash), u32le(inp.outpointIndex)))),
+  );
+  const hashUtxos = hash256(concat(...sourceOutputs.map(encodePlainTxOut)));
+  const hashSequence = hash256(concat(...tx.inputs.map((inp) => u32le(inp.sequenceNumber))));
+  const hashOutputs = hash256(concat(...tx.outputs.map(encodePlainTxOut)));
+  const curr = tx.inputs[inputIndex];
+  return sha256(
+    concat(
+      u32le(tx.version),
+      hashPrevouts,
+      hashUtxos,
+      hashSequence,
+      rev(curr.outpointTransactionHash),
+      u32le(curr.outpointIndex),
+      compactSize(scriptCode.length),
+      scriptCode,
+      u64le(sourceOutputs[inputIndex].valueSatoshis),
+      u32le(curr.sequenceNumber),
+      hashOutputs,
+      u32le(tx.locktime),
+      u32le(ht),
+    ),
+  );
 };
 
 const encodeVmNum = (n) => {
@@ -209,8 +271,21 @@ const evalMetrics = (tx, sourceOutputs, inputIndex) => {
   };
 };
 
-// 1. Core positive checks: 2-of-3 + follower, 3-of-11 (3 peaks), 2-of-8 (power of 2), weighted duplicate leaf
+// 1. Core positive checks: 1-of-1, 2-of-3 + follower, 3-of-11 (3 peaks), 2-of-8 (power of 2), weighted duplicate leaf
 {
+  // 1-of-1 boundary (0-byte proof, upper = 0, popcount = 0)
+  const s1 = [makeSigner(90)];
+  const ms1 = makeMultisig(1, s1);
+  const tx1 = {
+    version: 2,
+    locktime: 0,
+    inputs: [makeInput(90), makeInput(91, s1[0].unlock)],
+    outputs: [plainOut(s1[0].lock, 199000n)],
+  };
+  const src1 = [plainOut(ms1.lock), plainOut(s1[0].lock)];
+  tx1.inputs[0].unlockingBytecode = ms1.unlockLeader([{ leafIdx: 0, sibIdx: 1 }]);
+  verifyAll(tx1, src1, '1-of-1');
+
   // 2-of-3 + follower (height-1 + height-0 peaks)
   const signers = [1, 2, 3].map(makeSigner);
   const ms = makeMultisig(2, signers);
@@ -411,7 +486,108 @@ const evalMetrics = (tx, sourceOutputs, inputIndex) => {
   verifyAll(tx2v, src2v, 'ms_witness_pin sequential 2-vault');
 }
 
-// 3. Minimal negative checks on router_ms (co-signer inputs 1 & 2 are valid so failure is strictly on input 0)
+// 2b. End-to-end integration: router_ms + follower + real v4.1 Profile C (cs_cds_tail) co-signers with ms_witness_pin
+{
+  const slhRaw = JSON.parse(readFileSync(SLH_TEMPLATE_URL, 'utf8'));
+  const MOCK_PQ_CDS = `
+    OP_ROT OP_SIZE OP_DUP OP_IF
+      <32> OP_GREATERTHANOREQUAL OP_VERIFY
+      <32> OP_SPLIT OP_DROP
+      OP_SWAP OP_SIZE <32> OP_NUMEQUALVERIFY
+      OP_ROT OP_CAT OP_SHA256 OP_EQUALVERIFY <1>
+    OP_ELSE
+      OP_2DROP OP_2DROP <0>
+    OP_ENDIF
+  `;
+  const makeProfileCSigner = (seed) => {
+    const pqPk = sha256(concat(Uint8Array.of(0xc5), u32le(seed)));
+    const comp = libauth.walletTemplateToCompilerBCH({
+      ...slhRaw,
+      scripts: {
+        ...slhRaw.scripts,
+        param_pq_pk: { script: `<0x${hex(pqPk)}>` },
+        plugin_main_pq_cds_body: { script: MOCK_PQ_CDS },
+        _redeem_c: { script: slhRaw.scripts.prevout_c.script },
+      },
+    });
+    const c = (id) => {
+      const r = comp.generateBytecode({ scriptId: id, data: {} });
+      if (!r.success) throw new Error(`${id}: ${JSON.stringify(r.errors)}`);
+      return r.bytecode;
+    };
+    const redeem = c('_redeem_c');
+    const router = c('router_c');
+    const csCdsTail = c('cs_cds_tail');
+    const mockBody = c('plugin_main_pq_cds_body');
+    const lock = concat(unhex('aa20'), hash256(redeem), unhex('87'));
+    const signWithPin = ({ tx, sourceOutputs, inputIndex, msLeaderUnlock, msLeaderIdx }) => {
+      const ephPriv = sha256(concat(Uint8Array.of(0xe5), u32le(seed), u32le(inputIndex)));
+      const ephPub = libauth.secp256k1.derivePublicKeyCompressed(ephPriv);
+      if (typeof ephPub === 'string') throw new Error(ephPub);
+      const mid = computeSighashAllUtxosMid({ tx, sourceOutputs, inputIndex, scriptCode: csCdsTail });
+      const secpTxSig = libauth.secp256k1.signMessageHashSchnorr(ephPriv, sha256(mid));
+      if (typeof secpTxSig === 'string') throw new Error(secpTxSig);
+      const spendScript = concat(
+        Uint8Array.of(0x00),
+        pushNum(800),
+        unhex('8088'),
+        pushBytes(mid),
+        pushBytes(Uint8Array.of(0x61)),
+        pushBytes(ephPub),
+        pushBytes(csCdsTail),
+        unhex('5789578a'),
+        pushBytes(sha256(msLeaderUnlock)),
+        pushNum(msLeaderIdx),
+        msWitnessPin,
+      );
+      const curr = tx.inputs[inputIndex];
+      const signedMsg = concat(spendScript, rev(curr.outpointTransactionHash), num2bin(BigInt(curr.outpointIndex >>> 0), 5));
+      const pqSig = concat(sha256(concat(pqPk, signedMsg)), new Uint8Array(7856 - 32));
+      return concat(
+        pushBytes(secpTxSig),
+        pushBytes(new Uint8Array(800)),
+        pushBytes(spendScript),
+        pushBytes(pqSig),
+        pushBytes(mockBody),
+        pushBytes(router),
+        pushBytes(redeem),
+      );
+    };
+    return { lock, signWithPin };
+  };
+
+  const cSigners = [1, 2, 3].map(makeProfileCSigner);
+  const msC = makeMultisig(2, cSigners);
+  const msLeaderUnlock = msC.unlockLeader([
+    { leafIdx: 0, sibIdx: 2 },
+    { leafIdx: 2, sibIdx: 3 },
+  ]);
+  const txC = {
+    version: 2,
+    locktime: 0,
+    inputs: [
+      makeInput(70, msLeaderUnlock),
+      makeInput(71, msC.unlockFollower(0)),
+      makeInput(72),
+      makeInput(73),
+    ],
+    outputs: [plainOut(cSigners[0].lock, 399000n)],
+  };
+  const srcC = [plainOut(msC.lock), plainOut(msC.lock), plainOut(cSigners[0].lock), plainOut(cSigners[2].lock)];
+  txC.inputs[2].unlockingBytecode = cSigners[0].signWithPin({ tx: txC, sourceOutputs: srcC, inputIndex: 2, msLeaderUnlock, msLeaderIdx: 0 });
+  txC.inputs[3].unlockingBytecode = cSigners[2].signWithPin({ tx: txC, sourceOutputs: srcC, inputIndex: 3, msLeaderUnlock, msLeaderIdx: 0 });
+  verifyAll(txC, srcC, 'router_ms + Profile C cs_cds_tail + ms_witness_pin');
+
+  // Promoting multisig follower to duplicate leader must fail Profile C co-signer verification
+  const txCMal = { ...txC, inputs: txC.inputs.map((inp, i) => (i === 1 ? { ...inp, unlockingBytecode: msLeaderUnlock } : inp)) };
+  assert.notEqual(
+    vm.verify({ inputIndex: 2, sourceOutputs: srcC, transaction: txCMal }),
+    true,
+    'Profile C spend_script ms_witness_pin must reject duplicate multisig leader',
+  );
+}
+
+// 3. Negative checks on router_ms (co-signer inputs 1 & 2 are valid so failure is strictly on input 0)
 {
   const signers = [1, 2, 3].map(makeSigner);
   const ms = makeMultisig(2, signers);
@@ -435,11 +611,14 @@ const evalMetrics = (tx, sourceOutputs, inputIndex) => {
   };
   fail(ms.unlockLeader([{ leafIdx: 0, sibIdx: 1 }, { leafIdx: 0, sibIdx: 1 }]), 'duplicate leaf_idx');
   fail(ms.unlockLeader([{ leafIdx: 2, sibIdx: 2 }, { leafIdx: 0, sibIdx: 1 }]), 'descending leaf_idx');
+  fail(ms.unlockLeader([{ leafIdx: -1, sibIdx: 1, proofOverride: new Uint8Array() }, { leafIdx: 2, sibIdx: 2 }]), 'negative leaf_idx');
   fail(ms.unlockLeader([{ leafIdx: 0, sibIdx: 1 }, { leafIdx: 3, sibIdx: 2, proofOverride: new Uint8Array() }]), 'leaf_idx >= N');
+  fail(ms.unlockLeader([{ leafIdx: 0, sibIdx: 2 }, { leafIdx: 2, sibIdx: 2 }]), 'wrong sib_idx');
+  fail(ms.unlockLeader([{ leafIdx: 0, sibIdx: 1, proofOverride: new Uint8Array() }, { leafIdx: 2, sibIdx: 2 }]), 'truncated proof');
   fail(ms.unlockLeader([{ leafIdx: 0, sibIdx: 1, proofOverride: concat(ms.mmr.prove(0), Uint8Array.of(0)) }, { leafIdx: 2, sibIdx: 2 }]), 'trailing proof byte');
   fail(ms.unlockLeader([{ leafIdx: 0, sibIdx: 1 }, { leafIdx: 2, sibIdx: 2 }], { includeNeg1: false }), 'missing <-1>');
 }
-console.log('PASS: MMR multisig positive, weighted, ms_witness_pin & negative vectors');
+console.log('PASS: MMR multisig positive, weighted, ms_witness_pin, Profile C integration & negative vectors');
 
 // 4. VM Limit Boundary Benchmark across (M, N) — worst-case leaves in tallest mountain
 const rows = [];

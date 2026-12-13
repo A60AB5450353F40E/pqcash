@@ -1,4 +1,4 @@
-// Verifies lengths, exact shell bytes, and pinned SHA-256 of bytecode digests for the unified v4 PQ vault template.
+// Verifies lengths, exact shell bytes, and pinned SHA-256 of bytecode digests for the unified v4.1 PQ vault template.
 // Prerequisites: npm i @bitauth/libauth@next
 // Usage: node templates/pq-vault-v4-slhdsa-128s.template.check.mjs
 import { readFileSync } from 'node:fs';
@@ -10,7 +10,7 @@ const TEMPLATE_URL = new URL(
   import.meta.url,
 );
 
-// Exact fixed bytes of the 57B v4 outer shell around the 32B leader_router_hash (pins all constants)
+// Exact fixed bytes of the 57B v4.1 outer shell around the 32B leader_router_hash (pins all constants)
 const SHELL_PREFIX_HEX = '748c6376a820';
 const SHELL_SUFFIX_HEX = '885689568a6776c7c0c788ca517f75014f8768';
 // Normalized push-stripped pattern fingerprint (for node-RPC / indexer pattern recognition only)
