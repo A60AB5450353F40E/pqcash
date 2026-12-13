@@ -42,6 +42,16 @@ All four standardized profiles share the exact same `57B` outer shell ([Canonica
 
 *(For byte-for-byte `CHIP-2026-06 v0.2` single-signature `OP_CHECKSIG` parity, unmodified `dsproof-beta`, or inline `OP_CHECKSIG` contract composability, see `rev3.0` in [Appendix C](#appendix-c--legacy-inline-op_checksig-wrapper-rev30-317b).)*
 
+### Adoption and Migration Lifecycle
+
+Profiles **B**, **A**, and **C** form a single progressive custody lifecycle behind one immutable `57B` shell:
+
+1. **Profile B — Cheapest Quantum Insurance (Strict Non-Reuse):** Daily spends stay classical (`315B` leader, `100B`-wire followers, zero PQ overhead) while a stateless SLH-DSA escape (`sel = <0>`) stays hidden behind `OP_HASH256` inside `router_b`. Quantum safety holds as long as `secp_pk` is never revealed: wallets must treat any classically spent Profile B address as burned (always rotating change to fresh addresses and deriving a distinct `esc_pk` per address index so `esc_pk_hash` revealed during classical spends never links HD addresses). At any time—or on Q-Day—unspent Profile B UTXOs escape via `sel = <0>` without exposing `secp_pk` (using Mode 1 with ephemeral `P_eph` for ~900-input fan-in while `OP_CHECKSIG` is active, or Mode 2 `tx_builder` if `secp256k1` is deprecated).
+2. **Profile A — Reusable-Address and Early-Implementation Hedge:** For addresses that must keep receiving payments after a spend (treasuries, payouts, donation addresses) or high-value cold storage during early PQ deployment, `Schnorr AND PQ_1` keeps reused addresses quantum-safe after `compound_pk` is public while `secp256k1` hedges against bugs in early PQ signing implementations (and vice versa). Keeping the hidden `PQ_2` escape key (`esc_pk`) cold and isolated from the hot `PQ_1` signer ensures a shared signer bug cannot defeat the hybrid hedge while preserving a zero-`secp256k1` exit.
+3. **Profile C — Pure-PQ Endgame:** Once PQ signers and hardware wallets mature—or post-Q-Day when `secp256k1` no longer adds security—both Profile A vaults and unspent Profile B UTXOs sweep into the simpler atomic Profile C (`89B` router, zero `secp256k1` keys at rest, safe address reuse, and maximum Mode 2 headroom).
+
+Because all profiles share the exact same `57B` `P2SH` outer shell and `59B` follower format, wallets support the full **B -> A -> C** migration with one address format and one aggregation path, and unspent UTXOs across all three stages remain indistinguishable on-chain.
+
 ### Comparison With CHIP-2026-06 and Quantumroot
 
 | Property | This Spec v4.1 (BCH_2026_05) | CHIP-2026-06 v0.2 (Native)[\[2\]](https://gitlab.com/mainnet-pat/chip-2026-06-generic-sigs) | Quantumroot Preview (Schnorr + LM-OTS)[\[17\]](https://blog.bitjson.com/quantumroot/) |
@@ -399,7 +409,7 @@ The formal cryptographic proof of CS + CDS binding appears in [Appendix A](#appe
 ### Malleability Boundaries
 
 - **Against classical third parties:** Every push in Profiles A, B, and C—including fillers, `spend_script`, router, and follower `[leader_idx, prevout_*]`—is cryptographically bound or hash-pinned (assuming Mode 2 signers enforce the CashTokens refusal rule and Mode 1 wallets place at most one `<-1>` leader per `scriptPubKey` per transaction).
-- **Under quantum exposure:** On Mode 1 (`cs_cds_tail`), a quantum attacker recovering `d` (or `d_eph`) in the mempool can re-sign the *exact same* `M = SHA256(mid)`, mutating TXID without altering any input, output, or token. On Mode 2 (`tx_builder` on Escape / Profile C), even TXID is post-quantum non-malleable.
+- **Under quantum exposure:** On Mode 1 (`cs_cds_tail`), a quantum attacker recovering `d` (or `d_eph`) in the mempool can re-sign the *exact same* `M = SHA256(mid)`, mutating TXID without altering any input, output, or token (workflows requiring unconfirmed child transactions or CPFP under live Q-Day conditions should use Mode 2). On Mode 2 (`tx_builder` on Escape / Profile C), even TXID is post-quantum non-malleable.
 
 ## Ecosystem Integration and Limitations
 
@@ -530,7 +540,7 @@ Spending any v4.1 `P2SH32` vault (leader or follower) on an unauthorized transac
     1. Enforce the CashTokens refusal checklist in [Mode 2](#mode-2-tx_builder-316b-hyb-aggx01--zero-op_checksig-full-tx-fallback-75100-inputstx).
     2. Select `tx_flags = 0x01` (aggregating, slot-0 `<-1>`) or exact 1B `0x00` (single-input, no `<-1>`), compute `hyb_agg_digest`, assemble `spend_script`, and set `F` for `L = 10,000B` exact (`896` A Escape, `912` B Escape, `1,010` C).
     3. Sign **raw `spend_script || curr_txhash || LE5(curr_vout)`** with Pure SLH-DSA (`ctx = ""`).
-- **Signing pipeline — Profile B Classical (`sel = <1>`):** Sign BIP143 with `scriptCode = router_b` (64B BCH Schnorr or `LOW_S` + `STRICTENC` DER ECDSA `|| ht`), push `secp_pk` (`33B`), and prepend `<-1>` **iff** `(ht & 0xdf) == 0x41` (`0x41` or `0x61`).
+- **Signing pipeline — Profile B Classical (`sel = <1>`):** Sign BIP143 with `scriptCode = router_b` (64B BCH Schnorr or `LOW_S` + `STRICTENC` DER ECDSA `|| ht`), push `secp_pk` (`33B`), and prepend `<-1>` **iff** `(ht & 0xdf) == 0x41` (`0x41` or `0x61`; default to `0x61` `SIGHASH_UTXOS` so offline signers commit to follower values and tokens, treating `0x41` as a legacy fallback).
 - **Local VM check & tail retry:** Evaluate the leader locally against `BCH_2026_05` limits before broadcast; re-sign SLH-DSA with fresh `opt_rand` on rare WOTS+ tail outliers (<0.05% in Mode 1; high-fan-in `N >= 75` in Mode 2).
 - **Watch-only & multi-call composition:** Replace unused key hashes (`param_esc_pk_hash`, `param_secp_pk_hash`) with literal 32B pushes to keep dormant keys hidden. Custom contracts needing multiple SLH-DSA checks per input should call `slhdsa_init` (`0x76894a2a...0ee7`) once and invoke `slhdsa_cds_core` (`0xd4236ef4...1663`) repeatedly.
 
@@ -601,10 +611,11 @@ OP_2DROP
 
 ### Security Obligations
 
-1. **Mandatory full-TX co-signer sighash:** Every co-signer UTXO committed in the MMR **must** commit to all transaction inputs and outputs (`SIGHASH_ALL | SIGHASH_UTXOS`, `0x61`, or Mode 2 `tx_builder`). Never enroll a signing address that signs partial sighashes (`ANYONECANPAY`, `SINGLE`, `NONE`)—otherwise an attacker collecting `M` partial signatures could bundle them into an unauthorized sweep of the multisig vault.
+1. **Mandatory full-TX co-signer sighash & dedicated signing addresses:** Every co-signer UTXO committed in the MMR **must** commit to all transaction inputs and outputs (`SIGHASH_ALL | SIGHASH_UTXOS`, `0x61`, or Mode 2 `tx_builder`). Never enroll a signing address that signs partial sighashes (`ANYONECANPAY`, `SINGLE`, `NONE`)—otherwise an attacker collecting `M` partial signatures could bundle them into an unauthorized sweep of the multisig vault. Wallets should dedicate a separate signing address exclusively to MMR co-signing (replenished via a small change output on each spend).
 2. **No self-inclusion or cyclic delegation:** Never include `prevout_ms` in its own MMR and never form delegation cycles across nested multisigs (e.g., Vault X enrolling Vault Y while Vault Y enrolls Vault X, which would allow mutual zero-signature unlocks).
 3. **Deduplication for unweighted policies:** Vault creation software must deduplicate all `N` co-signer `scriptPubKey`s unless weighted voting is explicitly intended.
 4. **`P2SH32` default (or commit-reveal for `P2SH20`):** Multi-party vaults should default to `P2SH32` (128-bit classical and PQ security); if legacy `P2SH20` is required, co-signers must run a commit-reveal setup ceremony before exchanging `scriptPubKey`s (preventing a malicious participant from grinding a $2^{80}$ classical `HASH160` collision on `prevout_ms`).
+5. **0-conf / DSP caveat:** Because `router_ms` delegates authorization to co-signer addresses rather than specific outpoints, a quorum can double-spend a multisig UTXO using disjoint co-signer UTXOs without triggering a co-signer double-spend proof; receivers accepting `router_ms` spends should wait for confirmation unless a multisig-level DSP rule is deployed.
 
 ### VM Limit Boundary Benchmark (`BCH_2026_05` Standard Relay)
 
