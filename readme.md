@@ -3,41 +3,44 @@
     Author: bitcoincashautist, mainnet_pat
     Last Edit Date: 2026-12-13 (revision 4.1)
 
-**Abstract.** Post-quantum (PQ) signatures on Bitcoin-derived networks are widely assumed to require a consensus hard fork. While native proposals such as `CHIP-2026-06: Post-Quantum and Hybrid Signatures` offer the cleanest long-term path, Bitcoin Cash's May 2025 and May 2026 virtual machine upgrades make a complete, high-fan-in post-quantum vault architecture executable in pure Script today, with no consensus change.
+**Abstract.** Post-quantum (PQ) signatures on Bitcoin-derived networks are widely assumed to require a consensus hard fork. While native proposals such as `CHIP-2026-06` offer the cleanest long-term path, Bitcoin Cash's May 2025 and May 2026 VM upgrades make a complete, high-fan-in PQ vault architecture executable in pure Script today with no consensus changes.
 
-We specify a 3-layer vault architecture anchored by an immutable `57`-byte `P2SH` outer shell (`P2SH32` default for 128-bit classical and post-quantum commitment security, or zero-script-change `P2SH20` for sole-owner legacy address compatibility). The outer shell hides a pluggable `leader_router` behind a single 32-byte `SHA256` commitment while enabling `59`-byte (`100`-byte on wire) cross-input follower aggregation—smaller than both `P2PKH` (`~141B` wire) and Quantumroot (`112B` wire). Three standardized router profiles cover distinct custody models: **Profile A** (`169B`, `(Schnorr AND PQ_1) OR PQ_2`), **Profile B** (`153B`, `Schnorr OR PQ`), and **Profile C** (`89B`, `Pure PQ`). Rather than hardcoding transaction serialization at UTXO creation time, every PQ leg authenticates `spend_script || curr_txhash || LE5(curr_vout)` directly via FIPS 205 Pure SLH-DSA-SHA2-128s (no external pre-hashing, preserving randomized-hashing target-collision resistance and unconditionally binding every signature to a single UTXO outpoint against replay) before executing `spend_script`. At spend time, wallets choose between a constant `12`-byte `cs_cds_tail` gadget providing O(1) `SIGHASH_UTXOS` commitments with provable 128-bit QROM binding—even on Pure-PQ vaults using a throwaway ephemeral `secp256k1` keypair—scaling to **~880–900 SLH-DSA-128s inputs per 100 KB transaction**, or a `316`-byte zero-`OP_CHECKSIG` 3-stream `SHA256-S16` builder (`'HYB-AGG\x01'`) consolidating **~75–100+ pure-PQ inputs** even if standalone `secp256k1` is deprecated.
+We specify a 3-layer vault architecture anchored by an immutable `57B` `P2SH` outer shell (`P2SH32` default for 128-bit classical/PQ commitment security, or zero-script-change `P2SH20` for sole-owner legacy compatibility). The shell hides a pluggable `leader_router` behind a single 32-byte `SHA256` commitment and enables `59B` (`100B`-wire) cross-input followers—smaller than both `P2PKH` (`~141B` wire) and Quantumroot (`112B` wire). Four standardized profiles share this exact shell: **Profile A** (`169B`, `(Schnorr AND PQ_1) OR PQ_2`), **Profile B** (`153B`, `Schnorr OR PQ`), **Profile C** (`89B`, `Pure PQ`), and **MMR Multisig** (`169B`, scheme-agnostic `M`-of-`N` and weighted multisig, Appendix D).
 
-**Keywords:** Blockchain, Post-Quantum Cryptography, SLH-DSA, SPHINCS+, Hybrid Signatures, Schnorr, Cross-Input Aggregation, MAST, DSProofs, Bitcoin Cash Script.
+Rather than fixing transaction serialization at UTXO creation time, every PQ leg authenticates raw `spend_script || curr_txhash || LE5(curr_vout)` via FIPS 205 Pure SLH-DSA-SHA2-128s (preserving randomized-$H_{\text{msg}}$ target-collision resistance and pinning every signature to a single UTXO outpoint against replay) before executing `spend_script`. At spend time, wallets choose between a `12B` `cs_cds_tail` gadget providing O(1) `SIGHASH_UTXOS` commitments with provable 128-bit QROM binding—even on Pure-PQ Profile C via a throwaway ephemeral keypair—scaling to **~880–900 SLH-DSA-128s inputs per 100 KB TX**, or a `316B` zero-`OP_CHECKSIG` `SHA256-S16` builder (`'HYB-AGG\x01'`) consolidating **~75–100+ pure-PQ inputs** if standalone `secp256k1` is ever deprecated. All 6 single-owner spend paths are verified live on BCH mainnet.
+
+**Keywords:** Blockchain, Post-Quantum Cryptography, SLH-DSA, SPHINCS+, Hybrid Signatures, Schnorr, Cross-Input Aggregation, Merkle Mountain Range, Multisig, MAST, DSProofs, Bitcoin Cash Script.
 
 [*(link to discussion)*](https://bitcoincashresearch.org/t/universal-post-quantum-vault-architecture-and-slh-dsa-sha2-128s-verifier-in-bitcoin-cash-script/2745)
 
 ## Introduction and Design Principles
 
-Bitcoin Cash secures funds with elliptic-curve signatures over secp256k1, whose discrete-logarithm assumption falls to Shor's algorithm on a sufficiently large fault-tolerant quantum computer[\[1\]](https://quantumai.google/static/site-assets/downloads/cryptocurrency-whitepaper.pdf). Consensus proposals such as `CHIP-2026-06: Post-Quantum and Hybrid Signatures`[\[2\]](https://gitlab.com/mainnet-pat/chip-2026-06-generic-sigs) address this by overloading `OP_CHECKSIG` with a scheme registry and vendored C verifiers. Until such an upgrade activates—or for vaults and treasuries requiring immediate quantum resistance without consensus wait time—users need a mainnet-deployable construction that scales past single-input sweeps and survives future deprecation of standalone `secp256k1` opcodes.
+Bitcoin Cash secures funds with `secp256k1`, whose discrete-logarithm assumption falls to Shor's algorithm on a fault-tolerant quantum computer[\[1\]](https://quantumai.google/static/site-assets/downloads/cryptocurrency-whitepaper.pdf). Consensus proposals such as `CHIP-2026-06`[\[2\]](https://gitlab.com/mainnet-pat/chip-2026-06-generic-sigs) add native PQ/hybrid opcodes, but vaults and treasuries needing immediate quantum resistance require a mainnet-deployable Script construction that scales past single-input sweeps and survives future `secp256k1` deprecation.
 
-Pure-Script PQ verification was long considered infeasible under Bitcoin Script limits: stateless hash-based schemes such as FIPS 205 SLH-DSA / SPHINCS+[\[3\]](https://csrc.nist.gov/pubs/fips/205/final) require roughly 2,100 SHA-256 invocations per spend, and a `~9.8 KB` per-input unlock caps naive consolidations at 10 inputs per 100 KB standard transaction. Bitcoin Cash's May 2025 and May 2026 VM upgrades (summarized in [Dependencies](#dependencies)) lifted those barriers, and our earlier `rev3.0` `317B` wrapper proved both hybrid and pure-PQ escape paths live on mainnet and in production via [PQVault](https://pqvault.cash)[\[16\]](https://bitcoincashresearch.org/t/universal-post-quantum-vault-architecture-and-slh-dsa-sha2-128s-verifier-in-bitcoin-cash-script/2745/7).
+Stateless hash-based schemes such as FIPS 205 SLH-DSA / SPHINCS+[\[3\]](https://csrc.nist.gov/pubs/fips/205/final) require ~2,100 SHA-256 invocations per spend, and a `~9.8 KB` unlock caps naive consolidations at 10 inputs per 100 KB TX. Bitcoin Cash's May 2025 and May 2026 VM upgrades ([Dependencies](#dependencies)) lifted those barriers, and our earlier `rev3.0` `317B` wrapper proved both hybrid and pure-PQ escape paths live on mainnet and in production via [PQVault](https://pqvault.cash)[\[16\]](https://bitcoincashresearch.org/t/universal-post-quantum-vault-architecture-and-slh-dsa-sha2-128s-verifier-in-bitcoin-cash-script/2745/7).
 
 Revision 4.1 generalizes that work into a clean **3-layer separation** guided by three principles:
 
 1. **Layer 1 (`prevout_*`, `57B` immutable shell) — Aggregation and Policy Hiding:** Commits to a single 32-byte `leader_router_hash` and handles same-`scriptPubKey` followers inline in `59B` (`100B` on wire). Keys, PQ schemes, branch topology, and spend logic stay completely hidden at rest.
-2. **Layer 2 (`router_*`, `89B`–`169B` pluggable authorization) — Keys and PQ Verifiers Only:** Commits strictly to the vault's key(s) and PQ `CheckDataSig` verifier hash(es). On every PQ leg, the router authenticates the raw `spend_script || curr_txhash || LE5(curr_vout)` payload before executing `spend_script`, then pushes a mandatory trailing `<1>` so `CLEANSTACK` guarantees every argument is consumed.
+2. **Layer 2 (`router_*`, `89B`–`169B` pluggable authorization) — Keys and Policy Only:** Commits strictly to the vault's key(s) and PQ `CheckDataSig` verifier hash(es) (Profiles A/B/C) or an MMR accumulator of `N` co-signer `scriptPubKey`s (`router_ms`). Every PQ leg authenticates raw `spend_script || curr_txhash || LE5(curr_vout)` before executing `spend_script`, then pushes trailing `<1>` for strict `CLEANSTACK` enforcement.
 3. **Layer 3 (`spend_script`, chosen at spend time) — Offline-Upgradeable Transaction Binding:** Transaction commitments, sighash flags, VM-budget filler length `F`, and future opcodes (such as `OP_SIGHASH` or new consensus UTXO fields) are decided at spend time without moving dormant UTXOs.
 
-**Raw-Message Hashing Invariant.** Unlike `secp256k1`, FIPS 205 Pure SLH-DSA hashes the message internally using randomized hashing $H_{\text{msg}}(R \parallel \text{PK.seed} \parallel \text{PK.root} \parallel \text{0x0000} \parallel \text{msg})$, which eliminates strict collision-resistance assumptions in favor of $2^{128}$-quantum target-collision (second-preimage) resistance. Accordingly, Revision 4.1 **never externally pre-hashes** messages or function bodies passed to `CheckDataSig`: both `OP_CHECKDATASIGVERIFY` (which hashes internally with SHA-256 for `secp256k1`) and `slhdsa_cds_body` (which runs randomized $H_{\text{msg}}$) receive the exact raw `spend_script || curr_txhash || LE5(curr_vout)` bytes. External 32-byte hashing is used *only* where required by BIP143/BCH transaction sighashes (`mid = SHA256(preimage)`, `M = SHA256(mid)`).
+**Raw-Message Hashing Invariant.** FIPS 205 Pure SLH-DSA hashes messages internally via randomized $H_{\text{msg}}(R \parallel \text{PK.seed} \parallel \text{PK.root} \parallel \text{0x0000} \parallel \text{msg})$, yielding $2^{128}$-quantum target-collision (second-preimage) resistance without unkeyed collision assumptions. Revision 4.1 therefore **never externally pre-hashes** payloads passed to `CheckDataSig`: both `OP_CHECKDATASIGVERIFY` (which hashes internally with SHA-256 for `secp256k1`) and `slhdsa_cds_body` receive raw `spend_script || curr_txhash || LE5(curr_vout)`. External 32-byte hashing is used *only* for BIP143/BCH transaction sighashes (`mid = SHA256(preimage)`, `M = SHA256(mid)`).
 
 ## Profile Selection, Landscape Comparison, and Dependencies
 
 ### Vault Profile Matrix
 
-All three standardized profiles share the exact same `57B` outer shell (fixed prefix/suffix bytes in [Canonical Module Registry](#canonical-module-registry); bytecode pattern fingerprint `0x226a2d23...f8bd`) and `59B` (`100B`-wire) follower format, differing only in their MASTed `leader_router`:
+All four standardized profiles share the exact same `57B` outer shell ([Canonical Module Registry](#canonical-module-registry)) and `59B` (`100B`-wire) follower format, differing only in their MASTed `leader_router`:
 
 | Profile | Policy | Router Size | At-Rest Key Privacy | Typical Leader Unlock | Max Inputs / 100 KB TX | Best Fit |
 | --- | --- | --- | --- | --- | --- | --- |
-| Profile A | (Schnorr AND PQ_1) OR PQ_2 | 169B | Both keys hashed (2 CDS hashes, PQ-agile) | 9,844B (F=800, cs_cds_tail) | ~900 (cs_cds_tail) / ~75-100+ (tx_builder) | Full hybrid hedge (disciplined key hygiene; survives secp or PQ_1 break) |
-| Profile B | Schnorr OR PQ | 153B | Both keys hashed (P2PKH32; cross-branch private) | 315B (358B wire, classical) | ~995 (classical) / ~75-100+ (tx_builder) | Daily classical UX (cheaper than P2PKH at N >= 7); insulates against early PQ signer bugs; mempool-safe Q-Day escape & pure-SLH mode |
-| Profile C | Pure PQ | 89B | Raw pq_pk inside MAST (0 secp keys at rest) | 9,589B (F=800, ephemeral cs_cds_tail) | ~900 (cs_cds_tail) / ~75-100+ (tx_builder) | Minimalist SLH-DSA vaults; zero secp256k1 keys; survives full secp256k1 deprecation |
+| Profile A | (Schnorr AND PQ_1) OR PQ_2 | 169B | Both keys hashed (2 CDS hashes, PQ-agile) | 9,844B (F=800, cs_cds_tail) | ~900 (Mode 1) / ~75-100+ (Mode 2) | Full hybrid hedge (survives secp or PQ_1 break) |
+| Profile B | Schnorr OR PQ | 153B | Both keys hashed (P2PKH32; cross-branch private) | 315B (358B wire, classical) | ~995 (classical) / ~75-100+ (Mode 2) | Daily classical UX (beats P2PKH at N >= 7); mempool-safe Q-Day escape |
+| Profile C | Pure PQ | 89B | Raw pq_pk inside MAST (0 secp keys at rest) | 9,589B (F=800, eph cs_cds_tail) | ~900 (Mode 1) / ~75-100+ (Mode 2) | Minimalist SLH-DSA vaults; zero secp256k1 keys |
+| MMR Multisig | M-of-N / weighted (Appendix D) | 169B (M <= 16) | Co-signer locks hashed in MMR | 369B (2-of-3) to 9,247B (30-of-1000) | 9-10 SLH-DSA or 30+ Profile B signers + hundreds of followers | Heterogeneous / weighted PQ treasuries |
 
-*(Use cases requiring byte-for-byte `CHIP-2026-06 v0.2` single-signature `OP_CHECKSIG` wire parity, unmodified pre-quantum `dsproof-beta`, or inline `OP_CHECKSIG` composability inside custom contracts can continue using the mainnet-verified `rev3.0` `317B` wrapper summarized in [Appendix C](#appendix-c--legacy-inline-op_checksig-wrapper-rev30-317b).)*
+*(For byte-for-byte `CHIP-2026-06 v0.2` single-signature `OP_CHECKSIG` parity, unmodified `dsproof-beta`, or inline `OP_CHECKSIG` contract composability, see `rev3.0` in [Appendix C](#appendix-c--legacy-inline-op_checksig-wrapper-rev30-317b).)*
 
 ### Comparison With CHIP-2026-06 and Quantumroot
 
@@ -48,27 +51,23 @@ All three standardized profiles share the exact same `57B` outer shell (fixed pr
 | Authority token / setup | None (single P2SH32 or P2SH20 address) | None (P2PKH / P2SH) | Requires minting & rotating CashToken authority UTXO |
 | Spend-time security | Hybrid AND (A), Classical OR PQ (B), Pure PQ (C) | Native Hybrid AND or Pure PQ | Classical Schnorr OR Pure LM-OTS |
 | Same-address follower unlock | 59B (100B wire; smaller than P2PKH) | ~7,992B per input (no aggregation) | 71B (112B wire) |
-| Cross-address aggregation | No (single-address fan-in) | No | Yes (400+ unique addresses via CashToken, 177B/addr) |
+| Cross-address aggregation | No (single-address fan-in) | No | Yes (400+ unique addresses, 177B/addr) |
 | Max PQ inputs / 100 KB TX | ~900 (cs_cds_tail) / ~100 (zero-CS tx_builder) | ~12 (P2PKH) | 800+ same-address / 400+ unique addresses |
 | Offline-upgradeable TX binding | Yes (signed spend_script) | Protocol-defined sighashes | Yes (signed verification script) |
 | Survives secp256k1 deprecation | Yes (all profiles via tx_builder) | Yes (compound keys exempt) | Yes (Token Spend path) |
-| Multisig & custom policies | 1-of-1 (A/B/C) + M-of-N / weighted MMR multisig (Appendix D) | Native OP_CHECKSIG / OP_CHECKDATASIG | 30+ signer quantum multisig & sweep-free upgrades |
+| Multisig & custom policies | A/B/C + M-of-N / weighted MMR multisig (Appendix D) | Native OP_CHECKSIG / OP_CHECKDATASIG | 30+ signer quantum multisig & sweep-free upgrades |
 
-Notice that v4.1 and Quantumroot are also complementary: locking a Quantumroot authority CashToken inside a v4.1 vault combines stateless, zero-reuse-risk PQ custody with Quantumroot's 400-address cross-address sweeps.
+The two pure-Script designs are also complementary: locking a Quantumroot authority CashToken inside a v4.1 vault (or MMR multisig) pairs stateless SLH-DSA custody with Quantumroot's 400-address cross-address sweeps.
 
 ### Dependencies
 
-Required on `BCH_2026_05`:
+In addition to baseline BCH features—`OP_CHECKDATASIGVERIFY`[\[11\]](https://documentation.cash/protocol/forks/op_checkdatasig.html) (2018), BCH Schnorr signatures[\[12\]](https://documentation.cash/protocol/forks/2019-05-15-schnorr.html) (2019), Native Introspection[\[10\]](https://gitlab.com/GeneralProtocols/research/chips/-/blob/master/CHIP-2021-02-Add-Native-Introspection-Opcodes.md) (2022), and CashTokens/`P2SH32`[\[13\]](https://cashtokens.org/docs/spec/chip) (2023)—`v4.1` relies on six May 2025 / May 2026 VM upgrades (`BCH_2026_05`):
 
-| Capability | Since | Role |
+| Upgrade (`BCH_2026_05`) | Since | Role |
 | --- | --- | --- |
-| OP_CHECKDATASIGVERIFY[\[11\]](https://documentation.cash/protocol/forks/op_checkdatasig.html) | 2018 | Hybrid CDS leg (Profile A) and CS+CDS binding (cs_cds_tail) |
-| BCH Schnorr signatures[\[12\]](https://documentation.cash/protocol/forks/2019-05-15-schnorr.html) | 2019 | Unique nonce point R' via Jacobi symbol on R'.y (Theorem 1) |
-| CHIP-2021-02: Native Introspection Opcodes[\[10\]](https://gitlab.com/GeneralProtocols/research/chips/-/blob/master/CHIP-2021-02-Add-Native-Introspection-Opcodes.md) | 2022 | Follower shell (OP_UTXOBYTECODE / OP_INPUTBYTECODE) and tx_builder |
-| CHIP-2022-02: CashTokens (P2SH32)[\[13\]](https://cashtokens.org/docs/spec/chip) | 2023 | 128-bit PQ script-hash lock (P2SH20 optional for sole-owner legacy compat) |
 | CHIP-2021-05: Targeted Virtual Machine Limits[\[4\]](https://github.com/bitjson/bch-vm-limits/) | 2025 | 10,000-byte element limit; length-scaled hash/opCost budgets |
 | CHIP-2024-07: High-Precision Arithmetic[\[5\]](https://github.com/bitjson/bch-bigint/) | 2025 | 168-bit md and 144-bit WOTS+ nibble packing |
-| CHIP-2021-05: Bounded Looping Operations[\[6\]](https://github.com/bitjson/bch-loops) | 2026 | SHA256-S16 streams, WOTS+ table synthesis, FORS (14), XMSS (7), Merkle walks |
+| CHIP-2021-05: Bounded Looping Operations[\[6\]](https://github.com/bitjson/bch-loops) | 2026 | SHA256-S16 streams, WOTS+ synthesis, FORS (14), XMSS (7), Merkle/MMR walks |
 | CHIP-2025-05: Function Definition and Invocation Operations[\[7\]](https://github.com/bitjson/bch-functions) | 2026 | MAST lazy loading (<1>..<7>) and SLH-DSA dispatch ('SLH'\|\|0x00..0x11) |
 | CHIP-2025-05: Re-Enable Bitwise Operations[\[8\]](https://github.com/bitjson/bch-bitwise) | 2026 | OP_RSHIFTBIN and OP_LSHIFTNUM / OP_RSHIFTNUM (with 2018's OP_AND) |
 | CHIP-2024-12: Pay to Script[\[9\]](https://github.com/bitjson/bch-p2s) | 2026 | Lifts 1,650-byte unlocking standardness cap to 10,000 bytes |
@@ -92,22 +91,22 @@ OP_ELSE
 OP_ENDIF
 ```
 
-- **Zero-change `P2SH20` option:** Unlike `rev3.0`, no 12-byte self-pinning preamble is needed (`prevout_*` never executes `OP_CHECKSIG` directly; `cs_cds_tail` binds to a constant 12B `scriptCode`, and `tx_builder` commits to `OP_UTXOBYTECODE` for every input). Integrators needing legacy `P2SH` (`3...`) deposit compatibility simply set `lockingType = "p2sh20"` with zero script changes. Multi-party vaults should default to `P2SH32` (128-bit classical and PQ security); using `P2SH20` in multi-party setups requires a commit-reveal setup ceremony (preventing a malicious co-signer from grinding a $2^{80}$ classical `HASH160` collision).
-- **Why `0x4f` (`OP_1NEGATE` / `<-1>`) is an airtight 1-byte opt-in sentinel:**
-    - Under `SIGPUSHONLY` and `MINIMALDATA`, byte 0 of `OP_INPUTBYTECODE` equals `0x4f` **if and only if** the first stack push is the exact 1-byte integer `<-1>` (`0x81`). Every data push of length `!= 1` (`0x01..0x4e`), `OP_0` (`0x00`), and `OP_1..OP_16` (`0x51..0x60`) can never start with `0x4f`.
-    - On the follower branch (`depth == 1`), `OP_UTXOBYTECODE` requires `leader_idx` to be a valid minimal non-negative ScriptNum `< inCnt`, so no follower can ever start with `0x4f` (closing paired/circular follower bypasses).
-    - On `depth == 0`, `OP_DEPTH OP_1SUB` yields `-1` (truthy), entering `OP_IF` and aborting immediately on `OP_DUP`.
+- **Zero-change `P2SH20` option:** Because `prevout_*` never runs `OP_CHECKSIG` directly, no `rev3.0`-style 12B self-pinning preamble is needed—legacy `P2SH` (`3...`) deposits simply set `lockingType = "p2sh20"` with zero script changes. Multi-party vaults should default to `P2SH32` (128-bit PQ); `P2SH20` in multi-party setups requires a commit-reveal ceremony to prevent a co-signer from grinding a $2^{80}$ classical `HASH160` collision.
+- **Why `0x4f` (`OP_1NEGATE` / `<-1>`) is an unspoofable opt-in sentinel:**
+    - Under `SIGPUSHONLY` + `MINIMALDATA`, byte 0 of `OP_INPUTBYTECODE` equals `0x4f` **iff** the first stack push is the exact 1-byte integer `<-1>` (`0x81`); no `OP_0`, `OP_1..OP_16`, or length `!= 1` data push can start with `0x4f`.
+    - On the follower branch (`depth == 1`), `OP_UTXOBYTECODE` requires `leader_idx` to be a minimal non-negative ScriptNum `< inCnt`, so no follower can start with `0x4f` (blocking paired/circular followers).
+    - On `depth == 0`, `OP_DEPTH OP_1SUB` yields `-1` (truthy), entering `OP_IF` and aborting on `OP_DUP`.
 - **Unlocking ABI:**
     - **Follower:** `[leader_idx, prevout_*]` -> **`59B`** unlock (**`100B`** on wire for `leader_idx <= 16`, `101B` for `17..127`, `102B` for `128..32,767`).
-    - **Leader:** `[(<-1>), ...custom_args..., <fixed router trailer>, leader_router, prevout_*]`. Because all routers operate strictly on the top 3 stack items (`OP_DUP`, `OP_SWAP`, `OP_ROT`), `...custom_args...` is completely arity-agnostic.
+    - **Leader:** `[(<-1>), ...custom_args..., <fixed router trailer>, leader_router, prevout_*]` (arity-agnostic because every router touches only the top 3 items).
 
 ### Layer 2 — Pluggable `leader_router` Profiles (Fn `<6>`)
 
-Every `leader_router` appends the fixed 37-byte prevout reference (`curr_txhash (32B) || LE5(curr_vout) (5B)`) to raw `spend_script` and authenticates its signature over that exact payload *before* executing `<2> OP_INVOKE`. Outpoint pinning at Layer 2 unconditionally prevents replay of any buggy or loose `spend_script` across sibling UTXOs or future deposits at the same vault address (while keeping the 37-byte trailer bijective and domain-separated from 32-byte `rev3.0` sighashes). Finally, every router **ends with `<1>`**, forcing every `spend_script` to leave an empty stack `[]` and closing the dangling-`<-1>` footgun under BCH's `CLEANSTACK` rule (because `<-1>` is truthy, ending in bare `<2> OP_INVOKE` would otherwise allow an unconsumed or third-party-prepended `<-1>` to pass as the return value).
+Every PQ leg appends the fixed 37-byte prevout reference (`curr_txhash (32B) || LE5(curr_vout) (5B)`) to raw `spend_script` and verifies the signature *before* invoking `<2>`. Layer 2 outpoint pinning unconditionally blocks replay of any buggy or loose `spend_script` across sibling UTXOs (and domain-separates payloads from 32-byte `rev3.0` sighashes). Every router **ends with `<1>`**, forcing `spend_script` to leave an empty stack `[]` so an unconsumed or injected `<-1>` (truthy) can never pass `CLEANSTACK`.
 
 #### Profile A — Hybrid + Hidden PQ Escape (`router_a`, `169B`, zero altstack)
 
-Policy: `(Schnorr AND PQ_1) OR PQ_2`. Both keys (`compound_pk_hash`, `esc_pk_hash`) and both verifier hashes (`main_cds_hash`, `esc_cds_hash`) stay hidden behind `router_a_hash` at rest, and `esc_pk` stays hidden behind `OP_HASH256` during normal hybrid spends.
+Policy: `(Schnorr AND PQ_1) OR PQ_2`. Both key hashes (`compound_pk_hash`, `esc_pk_hash`) and verifier hashes stay hidden behind `router_a_hash` at rest, and `esc_pk` stays hidden behind `OP_HASH256` during normal hybrid spends.
 
 ```text
 // Entry: [(<-1>), ...args..., spend_script, sig, pk, cds_body, sel]
@@ -129,9 +128,9 @@ OP_SWAP <1> OP_INVOKE OP_VERIFY                     // Authenticate BEFORE execu
 
 #### Profile B — Classical Schnorr + Stateless PQ Escape (`router_b`, `153B`)
 
-Policy: `Schnorr OR PQ`. Daily spends execute a compact `315B` (`358B` wire with `<-1>`; `314B` / `357B` without) classical BCH Schnorr unlock—beating `P2PKH` in transaction size at `N >= 7` same-address inputs and insulating keys against early PQ signer bugs—while keeping an independent stateless PQ escape hidden behind `esc_pk_hash`. Hashing `secp_pk` behind `OP_HASH256` (`secp_pk_hash`) ensures that spending via the PQ Escape branch (`sel = <0>`, whether for a Q-Day escape or pure-SLH operation) **never reveals `secp_pk`**, preventing mempool front-running via Shor's algorithm.
+Policy: `Schnorr OR PQ`. Daily spends use a compact `315B` (`358B` wire with `<-1>`; `314B` / `357B` without) classical unlock—beating `P2PKH` at `N >= 7` inputs and insulating keys against early PQ signer bugs—while keeping a stateless PQ escape hidden behind `esc_pk_hash`. Hashing `secp_pk` behind `OP_HASH256` ensures PQ Escape spends (`sel = <0>`) **never reveal `secp_pk`**, preventing Shor mempool front-running.
 
-Because `OP_CHECKSIG` does not sign `scriptSig`, Profile B gates `<-1>` deterministically on the signed sighash byte `ht` via `<0xdf> OP_AND <0x41> OP_EQUAL` (which matches **only** `0x41` `SIGHASH_ALL | FORKID` and `0x61` `SIGHASH_ALL | FORKID | UTXOS`): `<-1>` is **mandatory** for `0x41`/`0x61` (non-malleable) and **forbidden** via `CLEANSTACK` for all partial or future sighash flags (preventing follower-attachment drain). Signing a Profile B input with `0x41` or `0x61` implicitly authorizes spending *every* other same-`scriptPubKey` UTXO present in the transaction's input list via followers (wallet/hardware-signer UIs must display all same-address inputs as authorized, and place at most one `<-1>` leader per `scriptPubKey` per TX).
+Because `OP_CHECKSIG` does not sign `scriptSig`, `router_b` gates `<-1>` on the signed sighash byte `ht` via `<0xdf> OP_AND <0x41> OP_EQUAL` (matching **only** `0x41` and `0x61`): `<-1>` is **mandatory** for `0x41`/`0x61` and **forbidden** via `CLEANSTACK` for all partial/future flags. Signing with `0x41`/`0x61` implicitly authorizes every co-spent same-`scriptPubKey` follower in the TX (wallets must display all same-address inputs as authorized and emit at most one `<-1>` leader per address).
 
 ```text
 // Main   (sel <1>): [(<-1> iff ht in {0x41, 0x61}), secp_sig_ht, secp_pk, <1>]  (scriptCode = router_b)
@@ -158,7 +157,7 @@ OP_ENDIF
 
 #### Profile C — Single-Leg Pure PQ (`router_c`, `89B`, zero altstack)
 
-Policy: `Pure PQ`. Contains zero `secp256k1` keys at rest (raw 32B `pq_pk` stays hidden inside the MASTed `router_c` until first spend; no branch selector push). Completely immune to future deprecation of `secp256k1` across both `OP_CHECKSIG` and `OP_CHECKDATASIG`.
+Policy: `Pure PQ`. Zero `secp256k1` keys at rest (raw 32B `pq_pk` stays hidden inside MASTed `router_c` until first spend; no selector push) and completely immune to `secp256k1` deprecation across both `OP_CHECKSIG` and `OP_CHECKDATASIG`.
 
 ```text
 // Entry: [(<-1>), ...args..., spend_script, pq_sig, pq_cds_body]
@@ -178,12 +177,12 @@ OP_INPUTINDEX OP_OUTPOINTINDEX <5> OP_NUM2BIN OP_CAT
 Every signed-script leg (Profile A Hybrid/Escape, Profile B Escape, Profile C) selects its transaction commitment at spend time.
 
 **Slot-0 ABI & Partial-Sighash Safety Rule:**
-1. **Aggregating `spend_script`:** Places `<-1>` (`0x4f`) in slot 0, consumes it with `<-1> OP_EQUALVERIFY`, and **must** commit to all inputs and outputs (`ht = 0x61` or `tx_builder` with `tx_flags = 0x01`).
-2. **Non-aggregating `spend_script` (mandatory for `ANYONECANPAY`, `SIGHASH_SINGLE`, `SIGHASH_NONE`, or loose covenants):** Must **never** allow slot 0 to equal `0x81` (`0x4f`), or a mempool attacker could attach other UTXOs at the same address as followers and drain them. Placing any argument of length `!= 1` (such as `64B` `secp_tx_sig` or `800B` `filler`) in slot 0 makes `0x4f` structurally impossible under `MINIMALDATA`.
+1. **Aggregating:** Places `<-1>` (`0x4f`) in slot 0, consumes it with `<-1> OP_EQUALVERIFY`, and **must** commit to all inputs and outputs (`ht = 0x61` or `tx_builder` with `tx_flags = 0x01`).
+2. **Non-aggregating (mandatory for `ANYONECANPAY`, `SINGLE`, `NONE`, or loose covenants):** Must **never** allow slot 0 to equal `0x81` (`0x4f`), or an attacker could attach same-address followers. Putting a length `!= 1` argument (`64B` `secp_tx_sig` or `800B` `filler`) in slot 0 makes `0x4f` impossible under `MINIMALDATA`.
 
 #### Mode 1: `cs_cds_tail` (`12B`, Fn `<7>`) — O(1) `OP_SIGHASH` Gadget (~880–900 Inputs/TX)
 
-Putting `OP_CHECKSIGVERIFY` directly inside `spend_script` alongside `<mid>` would create a circular hash dependency (under CHIP-2025-05, `OP_CHECKSIG` inside `OP_INVOKE` sets `scriptCode = activeBytecode`). Defining a **constant `12B` sub-function (`cs_cds_tail`, `SHA256 = 0x64d01357...d097`)** inside `spend_script` and invoking it as `<7>` breaks the circularity cleanly—`OP_CHECKSIGVERIFY` always signs the constant 12-byte `cs_cds_tail`:
+Running `OP_CHECKSIGVERIFY` directly inside `spend_script` alongside `<mid>` would create a circular hash dependency (under CHIP-2025-05, `OP_CHECKSIG` sets `scriptCode = activeBytecode`). Invoking a **constant `12B` sub-function (`cs_cds_tail`, `SHA256 = 0x64d01357...d097`)** as Fn `<7>` breaks that circularity—`OP_CHECKSIGVERIFY` always signs the fixed 12-byte `cs_cds_tail`:
 
 ```text
 // cs_cds_tail (12B constant, Fn <7>): [secp_tx_sig (64B), mid (32B), ht (1B), secp_pk (33B)] -> []
@@ -201,9 +200,9 @@ OP_CHECKDATASIGVERIFY                          // Binds same 64B sig to PQ-signe
 <-1> OP_EQUALVERIFY                            // Consumes opt-in aggregation marker -> []
 ```
 
-*(For non-aggregating arbitrary-sighash spends—`SINGLE`, `NONE`, `ANYONECANPAY`, or future flags—replace `<0x61>` with `<ht>` and omit `<-1> OP_EQUALVERIFY`; `secp_tx_sig` occupies slot 0 with length `64 != 1`, structurally blocking `0x4f`.)*
+*(For non-aggregating arbitrary-sighash spends, replace `<0x61>` with `<ht>` and omit `<-1> OP_EQUALVERIFY`; `64B` `secp_tx_sig` occupies slot 0, blocking `0x4f`.)*
 
-**Why `cs_cds_tail` works for Pure-PQ Profile C with a throwaway ephemeral `secp256k1` keypair:** In [Appendix A](#appendix-a--cryptographic-soundness-proof-for-cs--cds-binding), Theorem 1 holds **even when the adversary knows the discrete logarithm $d = \log_G(P)$**! On Profile C, the wallet generates a fresh random `(d_eph, P_eph)` per spend, pins `P_eph`, `mid`, `ht`, and `cs_cds_tail` inside the SLH-DSA-signed `spend_script`, signs `SHA256(mid)` with `d_eph`, and discards `d_eph`. Even a quantum attacker who recovers `d_eph` cannot alter `spend_script`, and binding `secp_tx_sig'` to a different transaction sighash $m_1 \neq \text{SHA256}(\text{mid})$ requires $\Omega(2^{128})$ quantum queries—with $q = 1$ (zero multi-target degradation because `P_eph` is never reused). This gives Pure-PQ vaults **O(1) leader `opCost` (~900 inputs/TX)**, all BCH sighash flags, and **unambiguous CashTokens commitments** today, while preserving a zero-`OP_CHECKSIG` fallback via Mode 2 if `secp256k1` is ever disabled.
+**Ephemeral `P_eph` on Pure-PQ Profile C:** Theorem 1 ([Appendix A](#appendix-a--cryptographic-soundness-proof-for-cs--cds-binding)) holds **even when the adversary knows $d = \log_G(P)$**. A Profile C wallet generates a fresh `(d_eph, P_eph)` per spend, pins `P_eph`, `mid`, `ht`, and `cs_cds_tail` inside the SLH-DSA-signed `spend_script`, signs `SHA256(mid)` with `d_eph`, and discards `d_eph`. Even knowing `d_eph`, binding `secp_tx_sig'` to any $m_1 \neq \mathrm{SHA256}(\text{mid})$ requires $\Omega(2^{128})$ quantum queries with $q = 1$ (zero multi-target degradation)—giving Pure-PQ vaults **O(1) fan-in (~900 inputs/TX)**, all sighash flags, and native CashTokens today while keeping Mode 2 as a zero-`OP_CHECKSIG` fallback.
 
 #### Mode 2: `tx_builder` (`316B`, `'HYB-AGG\x01'`) — Zero-`OP_CHECKSIG` Full-TX Fallback (~75–100+ Inputs/TX)
 
@@ -238,7 +237,14 @@ SHA256(
 )
 ```
 
-**CashTokens introspection refusal rule (applies to Mode 2 `tx_builder` spends only):** Under `CHIP-2022-02: CashTokens`[\[13\]](https://cashtokens.org/docs/spec/chip), an output carrying fungible tokens (`FT > 0`) with no NFT and an output carrying `FT > 0` plus an immutable NFT with an empty 0-byte commitment yield identical `(OUTPUTTOKENAMOUNT, OUTPUTTOKENCATEGORY, OUTPUTTOKENCOMMITMENT)` tuples (and likewise for UTXO introspection). Therefore, a Mode 2 signer **must** split any intended `FT + empty-commitment immutable NFT` across separate outputs (blocking silent NFT burns), and for every token category `C` having at least one FT-only output, **must** refuse the transaction if any of the following hold: (1) token genesis for `C` occurs (`vout == 0` and `txhash == C`), (2) any input supplies a minting NFT of `C`, (3) more empty-commitment immutable NFTs of `C` enter than leave ($I_{\text{in}}(\text{""}) > I_{\text{out}}(\text{""})$, covering burned empty-commitment immutable NFTs and any unsplit ambiguous input whose NFT is not preserved in an NFT-only output), or (4) inputs contain spare mutable-NFT capacity ($M_{\text{in}} - M_{\text{out}} > \sum_X \max(0, I_{\text{out}}(X) - I_{\text{in}}(X))$, or conservatively any $M_{\text{in}} > M_{\text{out}}$—blocking both burned mutable NFTs and mutable-downgrade + burned-immutable substitutions). Mode 1 (`cs_cds_tail`) has no such caveat because native `SIGHASH_UTXOS` commits to raw serialized token prefixes.
+**CashTokens introspection refusal rule (Mode 2 `tx_builder` only):** Under `CHIP-2022-02`[\[13\]](https://cashtokens.org/docs/spec/chip), an FT-only output (`FT > 0`, no NFT) and an `FT > 0` + empty-commitment immutable NFT output produce identical introspection tuples (and likewise for UTXOs). Mode 2 signers **must** split any intended `FT + empty-commitment immutable NFT` across separate outputs, and for every category `C` with at least one FT-only output **must** refuse the transaction if any of the following hold:
+
+1. Token genesis for `C` occurs (`vout == 0` and `txhash == C`).
+2. Any input supplies a minting NFT of `C`.
+3. More empty-commitment immutable NFTs of `C` enter than leave ($I_{\text{in}}(\text{""}) > I_{\text{out}}(\text{""})$, including unsplit ambiguous inputs whose NFT is not preserved in an NFT-only output).
+4. Inputs have spare mutable-NFT capacity ($M_{\text{in}} - M_{\text{out}} > \sum_X \max(0, I_{\text{out}}(X) - I_{\text{in}}(X))$, or conservatively any $M_{\text{in}} > M_{\text{out}}$—blocking burned mutable NFTs and mutable-downgrade + burned-immutable substitutions).
+
+*(Mode 1 `cs_cds_tail` has no such caveat because native `SIGHASH_UTXOS` commits to raw serialized token prefixes.)*
 
 #### Future Offline-Upgradeable Modes
 
@@ -306,20 +312,20 @@ Every parameter-free v4.1 module has a universal constant **SHA-256 of bytecode*
 
 ### Reference Templates and Production Deployments
 
-- **Unified v4.1 Template (Profiles A, B, and C, SLH-DSA-SHA2-128s):**
-    - Template: [templates/pq-vault-v4-slhdsa-128s.template.json](templates/pq-vault-v4-slhdsa-128s.template.json)
-    - Canonical digest & structural verifier: [templates/pq-vault-v4-slhdsa-128s.template.check.mjs](templates/pq-vault-v4-slhdsa-128s.template.check.mjs)
-    - `BCH_2026_05` VM verification & fan-in benchmark: [templates/pq-vault-v4-slhdsa-128s.template.test.mjs](templates/pq-vault-v4-slhdsa-128s.template.test.mjs)
-    - Live `v4.1` BCH mainnet spend vectors (each consolidating 2 aggregated inputs — 1 BCH + 1 CashToken+dust — via a `59B` follower under the identical `57B` shell on zero-script-change `P2SH20`):
-        - **Profile A (`pzckql5d...tykr6`):** [Hybrid Mode 1 `cs_cds_tail` (`192260fc...6664`)](https://bchexplorer.cash/tx/192260fc8e2460757bec0833d7019cb38e04233e9c008da6b8629db745326664) (`10,167B`, `9,844B` leader) · [Escape Mode 2 `tx_builder` (`726fd6c0...71b4`)](https://bchexplorer.cash/tx/726fd6c010a79284460e58df71272d5bc58301f7281fb91754f36d9df67b71b4) (`10,327B`, `10,000B` leader, `F = 896`)
-        - **Profile B (`pqzl2uym...uxgt`):** [Classical Schnorr `0x61` (`59277f6e...2b57`)](https://bchexplorer.cash/tx/59277f6e5e1f16617a62fa8d7ce11a7682edea22dc98f2e04a9f6be74ef32b57) (`619B`, `315B` leader) · [Escape Mode 2 `tx_builder` (`2adeff27...6d2f`)](https://bchexplorer.cash/tx/2adeff27125602aade9f31a1dcfc3ec85c925256efccfe375fa05a0a74536d2f) (`10,304B`, `10,000B` leader, `F = 912`, `secp_pk` hidden)
-        - **Profile C (`pz0eysmh...fyvd`):** [Pure-PQ Mode 1 eph `cs_cds_tail` (`62c91f73...faf8`)](https://bchexplorer.cash/tx/62c91f7319d2f34c16daea1784165d4a930d2c3b8dcff78644f7350a7591faf8) (`9,917B`, `9,589B` leader) · [Pure-PQ Mode 2 `tx_builder` (`d02e4919...315e`)](https://bchexplorer.cash/tx/d02e4919060edf2b3c892ad756c50360ba44e89902bf9ac0e528ae3e938e315e) (`10,328B`, `10,000B` leader, `F = 1,010`)
-- **Production Deployment & Formal Verification (rev3.0):**
-    - **[PQVault](https://pqvault.cash)** ([Overview](https://about.pqvault.cash) · [GitHub](https://github.com/mainnet-pat/pq-vault) · [Formal Verification](https://pqvault.cash/docs/formal-verification)[\[16\]](https://bitcoincashresearch.org/t/universal-post-quantum-vault-architecture-and-slh-dsa-sha2-128s-verifier-in-bitcoin-cash-script/2745/7)) by `mainnet_pat`: Non-custodial, zero-key-storage (RAM-only Web Worker) mainnet wallet deploying the [`rev3.0`](https://github.com/A60AB5450353F40E/pqcash/releases/tag/rev3.0) `317B` wrapper (`P2SH20` and `P2SH32`, full BCH + CashTokens support). Formally verified end-to-end across Lean 4 (143 machine-checked theorems, 0 `sorry`, 0 custom axioms), Z3 SMT (38,347/38,347 BCHN `bch_2026_*` VMB/BigInt vectors and 56/56 contract proofs), and a BCHN C++20 differential oracle (212/212 vectors matching `@bitauth/libauth`). Both `rev3.0` spend paths are live on BCH mainnet ([Hybrid TX `aebd17ed...7732`](https://bchexplorer.cash/tx/aebd17ed98e54d0175371052c1798bf49a47f300d8d4ae5be00a6949c5987732) · [Escape TX `265b690d...4535`](https://bchexplorer.cash/tx/265b690d764ea3ce0a16fd1600335a160d45468b3359b1f982993cdf03e44535)).
-- **Standalone MMR `M`-of-`N` Multisig Layer 2 Profile (`router_ms`, `169B` for `M <= 16`, [Appendix D](#appendix-d--scheme-agnostic-mmr-m-of-n-multisig-profile-router_ms)):**
-    - Template: [templates/pq-vault-v4-mmr-multisig.template.json](templates/pq-vault-v4-mmr-multisig.template.json)
-    - Verifier: [templates/pq-vault-v4-mmr-multisig.template.check.mjs](templates/pq-vault-v4-mmr-multisig.template.check.mjs)
-    - VM test & `(M, N)` boundary benchmark: [templates/pq-vault-v4-mmr-multisig.template.test.mjs](templates/pq-vault-v4-mmr-multisig.template.test.mjs)
+- **Unified `v4.1` Vault (Profiles A, B, C, SLH-DSA-128s):** [template](templates/pq-vault-v4-slhdsa-128s.template.json) · [digest verifier](templates/pq-vault-v4-slhdsa-128s.template.check.mjs) · [`BCH_2026_05` VM tests & benchmarks](templates/pq-vault-v4-slhdsa-128s.template.test.mjs)
+- **Standalone MMR `M`-of-`N` Multisig (`router_ms`, [Appendix D](#appendix-d--scheme-agnostic-mmr-m-of-n-multisig-profile-router_ms)):** [template](templates/pq-vault-v4-mmr-multisig.template.json) · [verifier](templates/pq-vault-v4-mmr-multisig.template.check.mjs) · [VM tests & `(M, N)` benchmark](templates/pq-vault-v4-mmr-multisig.template.test.mjs)
+- **Production Deployment & Formal Verification (`rev3.0`):** **[PQVault](https://pqvault.cash)** ([Overview](https://about.pqvault.cash) · [GitHub](https://github.com/mainnet-pat/pq-vault) · [Formal Verification](https://pqvault.cash/docs/formal-verification)[\[16\]](https://bitcoincashresearch.org/t/universal-post-quantum-vault-architecture-and-slh-dsa-sha2-128s-verifier-in-bitcoin-cash-script/2745/7)) by `mainnet_pat` — non-custodial, RAM-only Web Worker wallet deploying [`rev3.0`](https://github.com/A60AB5450353F40E/pqcash/releases/tag/rev3.0)'s `317B` wrapper (`P2SH20`/`P2SH32`, BCH + CashTokens), formally verified across Lean 4 (143 theorems, 0 `sorry`, 0 custom axioms), Z3 SMT (38,347/38,347 BCHN vectors, 56/56 contract proofs), and a BCHN C++20 differential oracle (212/212 vectors). Mainnet `rev3.0` vectors: [Hybrid `aebd17ed...7732`](https://bchexplorer.cash/tx/aebd17ed98e54d0175371052c1798bf49a47f300d8d4ae5be00a6949c5987732) · [Escape `265b690d...4535`](https://bchexplorer.cash/tx/265b690d764ea3ce0a16fd1600335a160d45468b3359b1f982993cdf03e44535).
+
+**Live `v4.1` BCH Mainnet Spend Vectors** (dev build; each consolidates 2 aggregated inputs—1 BCH + 1 CashToken+dust—via a `59B` follower under the identical `57B` shell on zero-script-change `P2SH20`):
+
+| Profile & Vault (P2SH20) | Path & Mode | Mainnet TX | TX Size | Leader Unlock |
+| --- | --- | --- | --- | --- |
+| Profile A (pzckql5d...tykr6) | Hybrid — Mode 1 (cs_cds_tail, F=800) | [192260fc...6664](https://bchexplorer.cash/tx/192260fc8e2460757bec0833d7019cb38e04233e9c008da6b8629db745326664) | 10,167B | 9,844B |
+| Profile A (pzckql5d...tykr6) | Escape — Mode 2 (tx_builder, 0-CS, F=896) | [726fd6c0...71b4](https://bchexplorer.cash/tx/726fd6c010a79284460e58df71272d5bc58301f7281fb91754f36d9df67b71b4) | 10,327B | 10,000B |
+| Profile B (pqzl2uym...uxgt) | Classical — Schnorr 0x61 | [59277f6e...2b57](https://bchexplorer.cash/tx/59277f6e5e1f16617a62fa8d7ce11a7682edea22dc98f2e04a9f6be74ef32b57) | 619B | 315B |
+| Profile B (pqzl2uym...uxgt) | Escape — Mode 2 (tx_builder, 0-CS, F=912, secp_pk hidden) | [2adeff27...6d2f](https://bchexplorer.cash/tx/2adeff27125602aade9f31a1dcfc3ec85c925256efccfe375fa05a0a74536d2f) | 10,304B | 10,000B |
+| Profile C (pz0eysmh...fyvd) | Pure-PQ — Mode 1 (eph cs_cds_tail, F=800) | [62c91f73...faf8](https://bchexplorer.cash/tx/62c91f7319d2f34c16daea1784165d4a930d2c3b8dcff78644f7350a7591faf8) | 9,917B | 9,589B |
+| Profile C (pz0eysmh...fyvd) | Pure-PQ — Mode 2 (tx_builder, 0-CS, F=1010) | [d02e4919...315e](https://bchexplorer.cash/tx/d02e4919060edf2b3c892ad756c50360ba44e89902bf9ac0e528ae3e938e315e) | 10,328B | 10,000B |
 
 ## Operational Boundaries, VM Budgets, and Fan-In Benchmarks
 
@@ -332,7 +338,7 @@ Under `BCH_2026_05` standard relay rules, each input with `L = len(unlockingByte
 | Follower (Profiles A, B, C) | 59B (leader_idx <= 16) | 100B (101B <= 127; 102B <= 32,767) | 0B | 22,186 opCost / 3 hash iters (vs 80,000 / 50 limits) |
 | Profile B Classical Leader | 315B (314B w/o <-1>) | 358B (357B w/o <-1>) | 0B | 38,521 opCost; beats P2PKH at N >= 7 inputs |
 | Profile A Hybrid Leader (cs_cds_tail) | 9,844B (9,841B single) | 9,887B | 800B | Constant O(1) cost; +596 hash / +814k opCost headroom |
-| Profile C Pure-PQ Leader (cs_cds_tail) | 9,589B (9,586B single) | 9,632B | 800B (or 950B) | Constant O(1) cost; F=950 -> +552 hash headroom (>99.95%) |
+| Profile C Pure-PQ Leader (cs_cds_tail) | 9,589B (9,586B single) | 9,632B | 800B (or 950B) | Constant O(1) cost; +477 hash / +667k opCost (+552 hash at F=950, >99.95%) |
 | Profile A Escape Leader (tx_builder) | 10,000B exact | 10,043B | 896B (898B single) | Zero OP_CHECKSIG; max 8,032,800 opCost ceiling |
 | Profile B Escape Leader (tx_builder) | 10,000B exact | 10,043B | 912B (914B single) | Zero OP_CHECKSIG; max 8,032,800 opCost ceiling |
 | Profile C Pure-PQ Leader (tx_builder) | 10,000B exact | 10,043B | 1,010B (1,012B single) | Zero OP_CHECKSIG; max 8,032,800 opCost ceiling |
@@ -341,18 +347,18 @@ Under `BCH_2026_05` standard relay rules, each input with `L = len(unlockingByte
 
 ### Table 1 — O(1) `cs_cds_tail` and Profile B Classical Fan-In (`BCH_2026_05` Standard Relay)
 
-Measured in [templates/pq-vault-v4-slhdsa-128s.template.test.mjs](templates/pq-vault-v4-slhdsa-128s.template.test.mjs) (BCH-only `P2SH32` inputs, 1 `P2SH32` output, `F = 800`, `leader_idx = 0`; Profile A and C headroom columns are projected using the same `SLH_BASE` average as Table 2):
+Measured in [templates/pq-vault-v4-slhdsa-128s.template.test.mjs](templates/pq-vault-v4-slhdsa-128s.template.test.mjs) (BCH-only `P2SH32` inputs, 1 `P2SH32` output, `F = 800`, `leader_idx = 0`). Because `OP_CHECKSIGVERIFY` is O(1) in CashVM cost, leader budgets remain strictly constant for all `N >= 2` (**Profile A:** `9,844B`, `+813,593` `opCost` / `+596` hash headroom, `~3.73` sigma; **Profile C:** `9,589B`, `+667,317` `opCost` / `+477` hash headroom, or `+552` hash / `~3.45` sigma at `F = 950`; **Profile B Classical:** `315B`, `38,521` `opCost`; at `N = 1`, A/C unlocks are 3B shorter with `-2k` `opCost` / `-1`–`2` hash headroom):
 
-| Inputs (N) | A Unlock | A Est. TX Size | A opCost Headroom | A Hash Headroom | C Unlock | C opCost Headroom | C Hash Headroom | B Classical TX Size | B Classical opCost | Follower opCost / Hash |
-| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| 1 | 9,841B | 9,938B | +811,506 | +595 | 9,586B | +665,228 | +475 | 412B | 38,521 | 0 / 0 |
-| 10 | 9,844B | 10,841B | +813,593 | +596 | 9,589B | +667,317 | +477 | 1,312B | 38,521 | 22,186 / 3 |
-| 50 | 9,844B | 14,841B | +813,593 | +596 | 9,589B | +667,317 | +477 | 5,312B | 38,521 | 22,186 / 3 |
-| 100 | 9,844B | 19,841B | +813,593 | +596 | 9,589B | +667,317 | +477 | 10,312B | 38,521 | 22,186 / 3 |
-| 500 | 9,844B | 59,843B | +813,593 | +596 | 9,589B | +667,317 | +477 | 50,314B | 38,521 | 22,186 / 3 |
-| 880 | 9,844B | 97,843B | +813,593 | +596 | 9,589B | +667,317 | +477 | 88,314B | 38,521 | 22,186 / 3 |
+| Inputs (N) | Profile A TX Size | Profile C TX Size | Profile B Classical TX Size | Follower opCost / Hash |
+| --- | --- | --- | --- | --- |
+| 1 | 9,938B | 9,683B | 412B | 0 / 0 |
+| 10 | 10,841B | 10,586B | 1,312B | 22,186 / 3 |
+| 50 | 14,841B | 14,586B | 5,312B | 22,186 / 3 |
+| 100 | 19,841B | 19,586B | 10,312B | 22,186 / 3 |
+| 500 | 59,843B | 59,588B | 50,314B | 22,186 / 3 |
+| 880 | 97,843B | 97,588B | 88,314B | 22,186 / 3 |
 
-Because `OP_CHECKSIGVERIFY` runs natively in O(1) CashVM cost, **Profile A and Profile C both scale up to ~900 SLH-DSA-128s inputs in a single 100 KB transaction** with zero `opCost` or hash-iteration degradation (Profile A maintains `~3.73` sigma / >99.99% first-try pass rate at `F = 800`; Profile C reaches `~3.45` sigma / >99.95% by setting spend-time `F = 950`). **Profile B Classical** sweeps up to **~995 inputs** in 100 KB.
+Both **Profile A and Profile C scale to ~900 SLH-DSA-128s inputs per 100 KB TX** with zero VM-budget degradation, and **Profile B Classical** sweeps up to **~995 inputs**.
 
 ### Table 2 — O(N) Zero-`OP_CHECKSIG` `tx_builder` Fan-In (`L = 10,000B` Exact)
 
@@ -362,11 +368,9 @@ Measured for Profile A Escape (`F = 896`, `opCostLimit = 8,032,800`, `hashLimit 
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | 1 | 10,097B | 52,353 | 35 | 7,012,353 | +1,020,447 | 4,351 | +669 |
 | 10 | 10,997B | 137,135 | 47 | 7,097,135 | +935,665 | 4,363 | +657 |
-| 23 | 12,297B | 276,577 | 63 | 7,236,577 | +796,223 | 4,379 | +641 |
 | 24 | 12,397B | 289,460 | 66 | 7,249,460 | +783,340 | 4,382 | +638 |
 | 50 | 14,997B | 552,000 | 101 | 7,512,000 | +520,800 | 4,417 | +603 |
 | 75 | 17,497B | 807,201 | 134 | 7,767,201 | +265,599 | 4,450 | +570 |
-| 90 | 18,997B | 959,571 | 154 | 7,919,571 | +113,229 | 4,470 | +550 |
 | 95 | 19,497B | 1,014,702 | 161 | 7,974,702 | +58,098 | 4,477 | +543 |
 | 100 | 19,997B | 1,062,323 | 169 | 8,022,323 | +10,477 | 4,485 | +535 |
 
@@ -395,41 +399,45 @@ The formal cryptographic proof of CS + CDS binding appears in [Appendix A](#appe
 ### Malleability Boundaries
 
 - **Against classical third parties:** Every push in Profiles A, B, and C—including fillers, `spend_script`, router, and follower `[leader_idx, prevout_*]`—is cryptographically bound or hash-pinned (assuming Mode 2 signers enforce the CashTokens refusal rule and Mode 1 wallets place at most one `<-1>` leader per `scriptPubKey` per transaction).
-- **TXID malleability under quantum exposure:** On Mode 1 (`cs_cds_tail`), a quantum adversary deriving `d` (or `d_eph`) from the revealed `secp_pk` while a transaction sits in the mempool can substitute a different valid 64B Schnorr signature `secp_tx_sig'` on the *exact same* digest `M = SHA256(mid)`, mutating TXID without altering any transaction input, output, or token. On Mode 2 (`tx_builder`, zero `secp256k1` on Escape / Profile C), even TXID is post-quantum non-malleable against third parties.
+- **Under quantum exposure:** On Mode 1 (`cs_cds_tail`), a quantum attacker recovering `d` (or `d_eph`) in the mempool can re-sign the *exact same* `M = SHA256(mid)`, mutating TXID without altering any input, output, or token. On Mode 2 (`tx_builder` on Escape / Profile C), even TXID is post-quantum non-malleable.
 
 ## Ecosystem Integration and Limitations
 
 ### CoinJoin, CashFusion, and Multi-Address Batching
 
-- **Multi-address batching:** Multiple distinct v4.1 vault addresses (even mixing Profiles A, B, and C) can each aggregate their own UTXOs independently in the same transaction without interfering.
-- **CoinJoin / CashFusion:** Receiving is a standard 35-byte `P2SH32` (or 23-byte `P2SH20`) output. Mode 1 (`cs_cds_tail`) scales O(1) in transaction size and supports every BCH sighash flag (`ALL`, `NONE`, `SINGLE`, `ANYONECANPAY`, `UTXOS`). Because SLH-DSA is completely stateless, aborted or retried interactive CoinJoin rounds carry zero key-reuse risk.
+- **Multi-address batching:** Distinct v4.1 vault addresses (mixing Profiles A, B, C, or MMR multisig) aggregate independently in the same transaction.
+- **CoinJoin / CashFusion:** Receiving is a standard `35B` `P2SH32` (or `23B` `P2SH20`) output. Mode 1 (`cs_cds_tail`) scales O(1) and supports every BCH sighash flag; because SLH-DSA is stateless, aborted or retried interactive rounds carry zero key-reuse risk.
 
 ### Post-Quantum Migration Readiness (`CHIP-2026-12`)
 
-Draft `CHIP-2026-12: Quantum-Resistant Bitcoin Cash: A Challenge-Based Transition Protocol`[\[14\]](https://gitlab.com/0353F40E/pqcm) explores deprecating standalone `secp256k1` opcodes after native PQ signatures activate. Every v4.1 profile survives such a transition without a consensus carve-out:
-
-- **Profiles A & B:** Switch to the hidden Escape branch (`<0>`) with Mode 2 `tx_builder` (`0` `OP_CHECKSIG`, `0` `OP_CHECKDATASIG`), consolidating up to ~75–100+ UTXOs per transaction.
-- **Profile C:** Simply switch `spend_script` from Mode 1 (`cs_cds_tail`) to Mode 2 (`tx_builder`) at spend time—no key rotation or escape branch needed.
+Draft `CHIP-2026-12`[\[14\]](https://gitlab.com/0353F40E/pqcm) explores deprecating standalone `secp256k1` opcodes after native PQ activation. Every v4.1 profile survives without a consensus carve-out: **Profiles A & B** switch to the hidden Escape branch (`<0>`) with Mode 2 `tx_builder`, and **Profile C** simply switches `spend_script` from Mode 1 to Mode 2 at spend time (zero key rotation).
 
 ### Double-Spend Proofs (DSP v2)
 
-Because `prevout_*` does not run `OP_CHECKSIG` directly at top level, v4.1 uses a DSP v2 extension matching the exact fixed bytes of the `57B` shell (prefix `0x748c6376a820`, suffix `0x885689568a6776c7c0c788ca517f75014f8768`; never a push-stripped pattern fingerprint), canonical routers (`router_a`/`b`/`c`), and canonical `spend_script` templates (`cs_cds_tail` and `tx_builder`):
+Because `prevout_*` does not execute `OP_CHECKSIG` at top level, v4.1 uses a DSP v2 extension matching the exact fixed prefix/suffix bytes of the `57B` shell (never a push-stripped pattern fingerprint), canonical routers (`router_a`/`b`/`c`), and canonical `spend_script` templates:
 
-- **Universal O(1) PQ-leg leader proof (any `spend_script`):** Because Layer 2 appends `curr_txhash || LE5(curr_vout)` directly to the signed message, two valid branch-CDS authentications (full `verifier_body` on Profile A `sel = <1>`, or `esc_cds_body`/`pq_cds_body` on pure-PQ legs) over `(spend_script_1 || U)` and `(spend_script_2 || U)` for the same disputed outpoint `U` with differing PQ signatures (`pq_sig_1 != pq_sig_2`, or differing branch selectors `sel_1 != sel_2`) immediately constitute a valid O(1) leader DSP regardless of which `spend_script` (canonical or future custom) was signed—propagating alarms on any key-holder TXID-malleating re-sign while preventing both classical `PQ_1`-break forgeries and quantum `secp_tx_sig`-only bystander alarms.
-- **Profile B Classical leader proof (`sel = <1>`):** Verify `OP_HASH256(secp_pk) == param_secp_pk_hash` inside `router_b` and validate the classical `OP_CHECKSIG` signature against `scriptCode = router_b` (either two conflicting `sel = <1>` BIP143 pushdata proofs, or one `sel = <1>` proof paired with a conflicting `sel = <0>` Escape branch-CDS proof).
-- **Mode 1 (`cs_cds_tail`) O(N) follower proof (`curr_outpoint != U`):** Verify that disputed outpoint `U`'s locking bytecode matches the `P2SH32`/`P2SH20` lock of `prevout_*`; verify the leader's full branch-CDS authentication over `spend_script || curr_outpoint`; confirm `spend_script` matches the canonical aggregating `cs_cds_tail` template (`<-1> OP_EQUALVERIFY` and `ht in {0x41, 0x61}`); supply the `inCnt` 36-byte outpoints (`hashPrevouts`) and opaque `hashUtxos`/`hashSequence`/`hashOutputs` fields; verify `SHA256(preimage) == mid` and that `U` appears among the `inCnt` outpoints at an index `k != leader_idx`.
-- **Mode 2 (`tx_builder`, `'HYB-AGG\x01'`) O(N) follower proof (`curr_outpoint != U`):** Supply all `inCnt` 42-byte Stream 1 records while keeping `prevout_hash` and `out_hash` opaque; verify that disputed outpoint `U`'s locking bytecode matches the `P2SH32`/`P2SH20` lock of `prevout_*` (preventing a CoinJoin co-participant's leader from being cited against an unrelated address); verify the leader's full branch-CDS authentication over `spend_script || curr_outpoint` and confirm `spend_script` commits to `<hyb_agg_digest> OP_EQUALVERIFY`; check header bounds (`1 <= inCnt < 2^31`, `1 <= outCnt < 2^31`, `0 <= inIdx < inCnt`); **enforce `tx_flags == 0x01`** (preventing same-TX forgery between coexisting `0x00` spends); reconstruct `in_hash` in reverse order (`inCnt - 1` down to `0`) via `SHA256-S16` (`IV = LE32(1)`) and verify `SHA256('HYB-AGG\x01' || ...) == hyb_agg_digest`; verify record `inIdx` matches `curr_txhash || LE5(curr_vout)`; and verify `U` appears at some index `k != inIdx`.
+- **Universal O(1) PQ-leg leader proof (any `spend_script`):** Two valid branch-CDS authentications (full `verifier_body` on Profile A `sel = <1>`, or `esc_cds_body`/`pq_cds_body` on pure-PQ legs) over `(spend_script_1 || U)` and `(spend_script_2 || U)` for the same outpoint `U` with `pq_sig_1 != pq_sig_2` (or `sel_1 != sel_2`). Works for any future custom `spend_script`, fires on key-holder re-signs, and blocks both classical `PQ_1`-break forgeries and quantum `secp_tx_sig`-only bystander alarms.
+- **Profile B Classical leader proof (`sel = <1>`):** Verify `OP_HASH256(secp_pk) == param_secp_pk_hash` inside `router_b` and check the `OP_CHECKSIG` signature with `scriptCode = router_b` (paired with either a second `sel = <1>` BIP143 pushdata proof or a conflicting `sel = <0>` Escape branch-CDS proof).
+- **Mode 1 (`cs_cds_tail`) O(N) follower proof (`curr_outpoint != U`):**
+    1. Verify disputed outpoint `U`'s locking bytecode matches the `P2SH32`/`P2SH20` lock of `prevout_*`.
+    2. Verify the leader's full branch-CDS authentication over `spend_script || curr_outpoint` and confirm `spend_script` matches the canonical aggregating `cs_cds_tail` template (`<-1> OP_EQUALVERIFY`, `ht in {0x41, 0x61}`).
+    3. Supply all `inCnt` 36-byte outpoints (`hashPrevouts`) with opaque `hashUtxos`/`hashSequence`/`hashOutputs`, verify `SHA256(preimage) == mid`, and verify `U` appears at index `k != leader_idx`.
+- **Mode 2 (`tx_builder`, `'HYB-AGG\x01'`) O(N) follower proof (`curr_outpoint != U`):**
+    1. Verify `U`'s locking bytecode matches `prevout_*` (blocking unrelated CoinJoin co-participants from being cited).
+    2. Verify the leader's full branch-CDS authentication over `spend_script || curr_outpoint` and confirm `spend_script` commits to `<hyb_agg_digest> OP_EQUALVERIFY`.
+    3. Check header bounds (`1 <= inCnt < 2^31`, `1 <= outCnt < 2^31`, `0 <= inIdx < inCnt`) and **enforce `tx_flags == 0x01`** (preventing same-TX forgery between coexisting `0x00` spends).
+    4. Supply all `inCnt` 42-byte Stream 1 records (keeping `prevout_hash` and `out_hash` opaque), reconstruct `in_hash` in reverse order via `SHA256-S16` (`IV = LE32(1)`), verify `SHA256('HYB-AGG\x01' || ...) == hyb_agg_digest`, verify record `inIdx` equals `curr_outpoint`, and verify `U` appears at index `k != inIdx`.
 
 ### Limitations
 
 - **Single-address aggregation only:** Followers must share the exact same `scriptPubKey` as their leader (cross-address aggregation requires a CashToken delegation tier such as Quantumroot).
-- **Standalone vault scope:** Not intended for embedding inside composite scripts (relies on `OP_DEPTH`, byte-0 `0x4f` inspection, and `<64B` follower sizing). For inline `OP_CHECKSIG` contract composability or byte-for-byte `CHIP-2026-06` `compound_sig` parity, use `rev3.0`'s `317B` wrapper ([Appendix C](#appendix-c--legacy-inline-op_checksig-wrapper-rev30-317b)).
-- **Mode 2 CashTokens introspection caveat:** Applies only to zero-`OP_CHECKSIG` `tx_builder` spends; Mode 1 (`cs_cds_tail`) has full native CashTokens commitments.
+- **Standalone vault scope:** Not intended for embedding inside composite scripts (relies on `OP_DEPTH`, byte-0 `0x4f`, and `<64B` follower sizing); use `rev3.0` ([Appendix C](#appendix-c--legacy-inline-op_checksig-wrapper-rev30-317b)) for inline `OP_CHECKSIG` composability.
+- **Mode 2 CashTokens caveat:** Applies only to zero-`OP_CHECKSIG` `tx_builder`; Mode 1 has full native CashTokens commitments.
 - **Tail VM-limit retry (<0.05%) & signing latency (~0.6 s in C):** Wallets must evaluate leaders locally against `BCH_2026_05` limits and re-sign with fresh `opt_rand` on rare WOTS+ tail outliers.
 
 ## Conclusion
 
-Revision 4.1 unifies hybrid custody, classical-daily-spend custody, pure-PQ custody, high-fan-in aggregation, and offline spend-time upgradeability under a single immutable `57`-byte `P2SH` outer shell. By combining `59`-byte (`100B`-wire) followers, raw-message FIPS 205 Pure SLH-DSA authentication over signed `spend_script`s, an O(1) `12`-byte `cs_cds_tail` gadget valid even with ephemeral `secp256k1` keys (~880–900 inputs/TX), and a zero-`OP_CHECKSIG` `SHA256-S16` fallback (~75–100+ inputs/TX), it delivers practical, stateless, deprecation-proof post-quantum vaults on Bitcoin Cash today with zero consensus changes.
+Revision 4.1 delivers stateless, deprecation-proof post-quantum custody on Bitcoin Cash today with zero consensus changes: one immutable `57B` `P2SH` shell, `100B`-wire followers, four pluggable single-owner and MMR multisig profiles, offline-upgradeable `spend_script`s scaling to ~880–900 SLH-DSA inputs/TX (~75–100+ without `OP_CHECKSIG`), and live mainnet verification across all six single-owner spend paths.
 
 ## Appendix A — Cryptographic Soundness Proof for CS + CDS Binding
 
@@ -511,21 +519,20 @@ Spending any v4.1 `P2SH32` vault (leader or follower) on an unauthorized transac
 
 ## Appendix B — Signer, Wallet, and Custom Plug-In Obligations
 
-- **Key derivation & seed hygiene:** Derive `secp_sk`, primary PQ seed, and independent escape PQ seed from one master seed using distinct domain separators. Expand every 48-byte FIPS 205 `SLH-DSA-SHA2-128s` seed (`SK.seed(16) || SK.prf(16) || PK.seed(16)`) via a KDF/XOF (never zero-pad `PK.seed`).
+- **Key derivation:** Derive `secp_sk`, primary PQ seed, and independent escape PQ seed from one master seed with distinct domain separators; expand every 48-byte FIPS 205 seed (`SK.seed(16) || SK.prf(16) || PK.seed(16)`) via a KDF/XOF (never zero-pad `PK.seed`).
 - **Signing pipeline — Mode 1 (`cs_cds_tail`, Profiles A & C):**
-    1. For aggregating spends (`N > 1` same-address inputs), designate **exactly one** `leader_idx` per `scriptPubKey`, set `ht = 0x61`, and place `<-1>` in slot 0. For single-input or partial-sighash spends, omit `<-1>` (leaving `64B` `secp_tx_sig` in slot 0).
-    2. Compute BIP143/BCH `mid = SHA256(SighashPreimage(tx, leader_idx, scriptCode = cs_cds_tail, ht))` and sign `SHA256(mid)` with 64B BCH Schnorr (`secp_sk` on Profile A, or fresh random `d_eph` on Profile C, discarding `d_eph` immediately).
-    3. Assemble `spend_script` (`filler_check || <mid> || <ht> || <secp_pk> || <cs_cds_tail> <7> OP_DEFINE <7> OP_INVOKE [|| <-1> OP_EQUALVERIFY]`).
-    4. Form `signed_msg = spend_script || curr_txhash (32B) || LE5(curr_vout) (5B)` and sign the **raw `signed_msg` bytes** (no external pre-hash!): on Profile A, sign `SHA256(signed_msg)` with 64B BCH Schnorr (`secp_cds_sig`) and raw `signed_msg` with Pure SLH-DSA (`ctx = ""`), packing `0x40 || secp_cds_sig || slhdsa_sig`; on Profile C, sign raw `signed_msg` with Pure SLH-DSA directly.
+    1. For aggregating spends (`N > 1`), designate **exactly one** `leader_idx` per `scriptPubKey`, set `ht = 0x61`, and place `<-1>` in slot 0; otherwise omit `<-1>` (`64B` `secp_tx_sig` in slot 0).
+    2. Compute `mid = SHA256(SighashPreimage(tx, leader_idx, scriptCode = cs_cds_tail, ht))` and sign `SHA256(mid)` with 64B BCH Schnorr (`secp_sk` on Profile A, or fresh `d_eph` on Profile C, discarding `d_eph` immediately).
+    3. Assemble `spend_script` (`filler_check || <mid> || <ht> || <secp_pk> || <cs_cds_tail> <7> OP_DEFINE <7> OP_INVOKE [|| <-1> OP_EQUALVERIFY]`) and form `signed_msg = spend_script || curr_txhash (32B) || LE5(curr_vout) (5B)`.
+    4. Sign **raw `signed_msg`** (no external pre-hash): on Profile A, pack `0x40 || secp_cds_sig (64B over SHA256(signed_msg)) || slhdsa_sig (raw, ctx = "")`; on Profile C, produce `slhdsa_sig` directly.
     5. Unlock every other same-`scriptPubKey` input as `[pushNum(leader_idx), pushBytes(prevout_*)]`.
-- **Signing pipeline — Mode 2 (`tx_builder`, Zero `OP_CHECKSIG`):**
-    1. Enforce the transaction-wide CashTokens introspection refusal rule from [Mode 2](#mode-2-tx_builder-316b-hyb-aggx01--zero-op_checksig-full-tx-fallback-75100-inputstx).
-    2. Choose `tx_flags = 0x01` (aggregating, slot-0 `<-1>`) or exact 1-byte `0x00` (single-input, no `<-1>`), compute `hyb_agg_digest`, and assemble `spend_script` (`filler_check || [<-1> OP_EQUALVERIFY] || <tx_flags> || tx_builder || <hyb_agg_digest> OP_EQUALVERIFY`). Set `F` to hit `L = 10,000B` exact (`896` Profile A Escape, `912` Profile B Escape, `1,010` Profile C) for maximum fan-in.
-    3. Form `signed_msg = spend_script || curr_txhash (32B) || LE5(curr_vout) (5B)` and sign the **raw `signed_msg` bytes** with Pure SLH-DSA (`ctx = ""`).
-- **Signing pipeline — Profile B Classical (`sel = <1>`):** Compute BCH sighash with `scriptCode = router_b`, produce `secp_sig || ht` (64B BCH Schnorr or DER ECDSA `|| ht`), push `secp_pk` (`33B`), and prepend `<-1>` **if and only if** `ht` is `0x41` or `0x61` (`(ht & 0xdf) == 0x41`). `router_b` Main accepts both 65B BCH Schnorr and DER ECDSA (`LOW_S` + `STRICTENC`), maintaining compatibility with legacy hardware wallets.
-- **Local VM evaluation & tail retry:** Evaluate the completed leader input locally against `BCH_2026_05` standard relay limits before broadcast. On rare WOTS+ tail outliers (<0.05% in Mode 1, or high-fan-in `N >= 75` in Mode 2), re-sign the SLH-DSA leg with fresh `opt_rand` (hedged signing) without altering the transaction.
-- **Watch-only & privacy:** Replace `param_esc_pk_hash` (and `param_secp_pk_hash` when exporting Profile B pure-SLH / escape vectors) with literal 32-byte pushes so unused branch public keys remain hidden.
-- **Standalone multi-call composition:** Because 1-shot `slhdsa_cds_body` runs `slhdsa_init` before `slhdsa_cds_core`, custom contracts needing multiple SLH-DSA verifications per input (or cheap `""` soft-fail) should invoke `slhdsa_init` (`0x76894a2a...0ee7`) once and call `slhdsa_cds_core` (`0xd4236ef4...1663`) repeatedly.
+- **Signing pipeline — Mode 2 (`tx_builder`, 0-CS):**
+    1. Enforce the CashTokens refusal checklist in [Mode 2](#mode-2-tx_builder-316b-hyb-aggx01--zero-op_checksig-full-tx-fallback-75100-inputstx).
+    2. Select `tx_flags = 0x01` (aggregating, slot-0 `<-1>`) or exact 1B `0x00` (single-input, no `<-1>`), compute `hyb_agg_digest`, assemble `spend_script`, and set `F` for `L = 10,000B` exact (`896` A Escape, `912` B Escape, `1,010` C).
+    3. Sign **raw `spend_script || curr_txhash || LE5(curr_vout)`** with Pure SLH-DSA (`ctx = ""`).
+- **Signing pipeline — Profile B Classical (`sel = <1>`):** Sign BIP143 with `scriptCode = router_b` (64B BCH Schnorr or `LOW_S` + `STRICTENC` DER ECDSA `|| ht`), push `secp_pk` (`33B`), and prepend `<-1>` **iff** `(ht & 0xdf) == 0x41` (`0x41` or `0x61`).
+- **Local VM check & tail retry:** Evaluate the leader locally against `BCH_2026_05` limits before broadcast; re-sign SLH-DSA with fresh `opt_rand` on rare WOTS+ tail outliers (<0.05% in Mode 1; high-fan-in `N >= 75` in Mode 2).
+- **Watch-only & multi-call composition:** Replace unused key hashes (`param_esc_pk_hash`, `param_secp_pk_hash`) with literal 32B pushes to keep dormant keys hidden. Custom contracts needing multiple SLH-DSA checks per input should call `slhdsa_init` (`0x76894a2a...0ee7`) once and invoke `slhdsa_cds_core` (`0xd4236ef4...1663`) repeatedly.
 
 ## Appendix C — Legacy Inline `OP_CHECKSIG` Wrapper (`rev3.0`, `317B`)
 
@@ -539,9 +546,9 @@ Revision 3.0 ([GitLab `rev3.0`](https://gitlab.com/0353F40E/pqcash/-/tags/rev3.0
 
 ## Appendix D — Scheme-Agnostic MMR `M`-of-`N` Multisig Profile (`router_ms`)
 
-Because Layer 1 (`prevout_*`, `57B`, fixed bytes in [Canonical Module Registry](#canonical-module-registry), bytecode pattern fingerprint `0x226a2d23...f8bd`) decouples aggregation from authorization, arbitrary `M`-of-`N`—and **weighted**—post-quantum multisig vaults plug directly into the **exact same `57B` `P2SH32`/`P2SH20` shell** with zero changes to Layer 1 or the `59B` (`100B`-wire) follower format.
+Because Layer 1 (`prevout_*`, `57B`) decouples aggregation from authorization, arbitrary `M`-of-`N`—and **weighted**—PQ multisig vaults plug straight into the **exact same `57B` shell** and `59B` (`100B`-wire) follower format with zero Layer 1 changes.
 
-Rather than verifying `M` PQ signatures inside the multisig input itself, `router_ms` (`169B` for `M <= 16`, `170B` for `17 <= M <= 127`; bytecode pattern fingerprint `0x2e47c3753f04dc6605022ddc1a4285437bd9b56a84e35459f121f382916883d2`, for pattern recognition only—does not pin push constants) delegates authentication to co-spent signer UTXOs in the same transaction. It commits to the `N` authorized co-signer `scriptPubKey`s via a flat `SHA256` over a **Merkle Mountain Range (MMR)** accumulator (`LE4(N_count) || peaks`) and verifies `M` proof-to-peak inclusion proofs.
+Instead of verifying `M` PQ signatures inline, `router_ms` (`169B` for `M <= 16`, `170B` for `17 <= M <= 127`; pattern fingerprint `0x2e47c3753f04dc6605022ddc1a4285437bd9b56a84e35459f121f382916883d2`) delegates authorization to co-spent signer UTXOs in the same transaction, committing to the `N` co-signer `scriptPubKey`s via `SHA256(LE4(N_count) || peaks)` over a **Merkle Mountain Range (MMR)** and verifying `M` proof-to-peak inclusion proofs.
 
 ### Why MMR Proof-to-Peak
 
@@ -568,9 +575,7 @@ Making `<-1>` mandatory in `router_ms` (`<-1> OP_EQUALVERIFY <1>`) eliminates si
 
 ### Zero-Malleability Co-Signer Witness Pin (`ms_witness_pin`, `35B`)
 
-Because `SIGHASH_ALL | SIGHASH_UTXOS` and `tx_builder` do not commit to sibling inputs' `unlockingBytecode`, `router_ms` alone locks transaction effects (inputs, outputs, values, and tokens) while leaving the multisig input's `unlockingBytecode` open to witness swaps (e.g., swapping leader and follower slots, promoting followers to duplicate leaders, or permuting `sib_idx`/subset choices when extra matching co-signer inputs exist).
-
-`router_ms` is designed for spend-script-capable co-signers (Profiles A, B Escape, and C), which eliminate multisig witness malleability deterministically at spend time—with zero `OP_RETURN` outputs and full Mode 1 `cs_cds_tail` compatibility—by uniformly embedding the parameter-free `35B` `ms_witness_pin` module (`SHA256 = 0x537c2062...c08b`, zero altstack, zero Fn IDs, strictly stack-transparent `(2 -> 0)`) inside their `spend_script`:
+Because `SIGHASH_ALL | SIGHASH_UTXOS` and `tx_builder` do not sign sibling `unlockingBytecode`s, `router_ms` alone locks transaction effects while leaving the multisig witness malleable (slot swaps, duplicate leaders, or `sib_idx` permutations). Spend-script-capable co-signers (Profiles A, B Escape, and C) eliminate this deterministically—with zero `OP_RETURN` outputs and full Mode 1 compatibility—by embedding the parameter-free `35B` `ms_witness_pin` module (`SHA256 = 0x537c2062...c08b`, zero altstack/Fn IDs, `(2 -> 0)`) in their `spend_script`:
 
 ```text
 // Usage inside co-signer spend_script (Mode 1 cs_cds_tail or Mode 2 tx_builder):
@@ -590,15 +595,16 @@ OP_UNTIL
 OP_2DROP
 ```
 
-- **How it locks every byte:** Pinning `SHA256(OP_INPUTBYTECODE(leader_idx))` fixes the leader's exact proofs, `sib_idx` values, and slot, while enforcing `len(OP_INPUTBYTECODE(i)) < 64` on every other input matching `OP_UTXOBYTECODE(leader_idx)` forces all other vault inputs onto the unique `MINIMALDATA` `depth == 1` follower push `[pushNum(leader_idx), prevout_ms]`.
-- **Sizing, cost, and composability:** Adds `69B` (`leader_idx <= 16`) to `spend_script` (still fitting `L <= 10,000B` at default `F = 800` on Mode 1; trim spend-time `F` by `69B` on Mode 2 `tx_builder`). Checking `OP_UTXOBYTECODE` before `OP_INPUTBYTECODE` avoids reading `~9.8 KB` SLH-DSA co-signer scripts in the loop (`~2.5k` `opCost` / `0` hash iters per follower, supporting **~300–350 multisig followers** within an SLH-DSA co-signer's `cs_cds_tail` headroom). Multi-vault and nested multisig spends simply repeat `<h_v> <idx_v> ms_witness_pin` back-to-back. (Wallets spending a single `prevout_ms` input with zero followers can optionally omit the loop and emit `<leader_idx> OP_INPUTBYTECODE OP_SHA256 <h> OP_EQUALVERIFY` directly in O(1).)
-- **Non-`spend_script` co-signers:** Technically only one co-signer needs to run `ms_witness_pin` for TX-wide non-malleability; having all spend-script-capable co-signers include it avoids trusting any peer's `spend_script`. If **all `M`** participating co-signers use bare `OP_CHECKSIG` with no `spend_script` (e.g., all Profile B Classical or legacy `P2PKH`), the multisig witness remains TXID/size-malleable while all transaction effects remain strictly bound by `SIGHASH_ALL | SIGHASH_UTXOS`.
+- **How it locks every byte:** Pinning `SHA256(OP_INPUTBYTECODE(leader_idx))` fixes the leader's proofs, `sib_idx` values, and slot; requiring `<64B` on all other inputs matching `OP_UTXOBYTECODE(leader_idx)` forces every sibling onto the unique `MINIMALDATA` follower push `[pushNum(leader_idx), prevout_ms]`.
+- **Cost & composability:** Adds `69B` (`leader_idx <= 16`) to `spend_script` (fits `L <= 10,000B` at `F = 800` in Mode 1; trim `F` by `69B` in Mode 2) and costs `~2.5k` `opCost` / `0` hashes per follower (supporting **~300–350 followers** in Mode 1 headroom). Multi-vault and nested spends repeat `<h_v> <idx_v> ms_witness_pin`; single-input multisig spends with zero followers can optionally emit `<leader_idx> OP_INPUTBYTECODE OP_SHA256 <h> OP_EQUALVERIFY` in O(1).
+- **Non-`spend_script` co-signers:** One pinning co-signer suffices for TX-wide non-malleability, though having all spend-script co-signers include it avoids trusting peers. If all `M` signers use bare `OP_CHECKSIG` (e.g. Profile B Classical / `P2PKH`), transaction effects stay bound by `SIGHASH_ALL | SIGHASH_UTXOS` while the multisig witness remains TXID-malleable.
 
 ### Security Obligations
 
 1. **Mandatory full-TX co-signer sighash:** Every co-signer UTXO committed in the MMR **must** commit to all transaction inputs and outputs (`SIGHASH_ALL | SIGHASH_UTXOS`, `0x61`, or Mode 2 `tx_builder`). Never enroll a signing address that signs partial sighashes (`ANYONECANPAY`, `SINGLE`, `NONE`)—otherwise an attacker collecting `M` partial signatures could bundle them into an unauthorized sweep of the multisig vault.
 2. **No self-inclusion or cyclic delegation:** Never include `prevout_ms` in its own MMR and never form delegation cycles across nested multisigs (e.g., Vault X enrolling Vault Y while Vault Y enrolls Vault X, which would allow mutual zero-signature unlocks).
 3. **Deduplication for unweighted policies:** Vault creation software must deduplicate all `N` co-signer `scriptPubKey`s unless weighted voting is explicitly intended.
+4. **`P2SH32` default (or commit-reveal for `P2SH20`):** Multi-party vaults should default to `P2SH32` (128-bit classical and PQ security); if legacy `P2SH20` is required, co-signers must run a commit-reveal setup ceremony before exchanging `scriptPubKey`s (preventing a malicious participant from grinding a $2^{80}$ classical `HASH160` collision on `prevout_ms`).
 
 ### VM Limit Boundary Benchmark (`BCH_2026_05` Standard Relay)
 
@@ -620,10 +626,10 @@ In a 100 KB standard transaction, `router_ms` supports up to **9–10 simultaneo
 ## Revisions
 
 **Revision 4.1**
-- Introduced the 3-layer Universal Post-Quantum Vault Architecture anchored by an immutable `57B` `P2SH32`/`P2SH20` outer shell (bytecode pattern fingerprint `0x226a2d23...f8bd`, exact fixed prefix/suffix bytes pinned in [Canonical Module Registry](#canonical-module-registry)) with `59B` (`100B`-wire) cross-input follower aggregation (`0x4f` opt-in sentinel) and pluggable MASTed `leader_router` profiles: **Profile A** (`169B`, `(Schnorr AND PQ_1) OR PQ_2`), **Profile B** (`153B`, `Schnorr OR PQ` with `P2PKH32` `OP_HASH256` key privacy on both branches and `ht`-gated `<-1>`), **Profile C** (`89B`, `Pure PQ`), and **MMR Multisig** (`router_ms`, `169B` for `M <= 16`, bytecode pattern fingerprint `0x2e47c375...83d2`, [Appendix D](#appendix-d--scheme-agnostic-mmr-m-of-n-multisig-profile-router_ms)), all enforcing trailing `<1>` under `CLEANSTACK` and pinning every PQ signature to `spend_script || curr_txhash || LE5(curr_vout)` against cross-UTXO replay.
-- Adopted raw-message Pure SLH-DSA authentication over outpoint-pinned spend-time `spend_script`s (dropping external pre-hashing in `leader_router` and `41B` `hybrid_cds_prefix` to preserve FIPS 205 randomized-$H_{\text{msg}}$ target-collision resistance).
-- Added the `12B` `cs_cds_tail` O(1) `OP_SIGHASH` gadget (scaling to **~880–900 SLH-DSA-128s inputs per 100 KB TX**, including on Pure-PQ Profile C via fresh ephemeral `P_eph` with $q = 1$ under Theorem 1), the `316B` zero-`OP_CHECKSIG` 3-stream `SHA256-S16` `'HYB-AGG\x01'` `tx_builder` with `<64B` sole-leader guard (**~75–100+ pure-PQ inputs/TX**), and the `35B` `ms_witness_pin` (`0x537c2062...c08b`) co-signer spend-script module for deterministic zero-malleability multisig spends.
-- Verified all 6 Profile A/B/C spend paths live on BCH mainnet (2-input BCH + CashTokens aggregated spends under the `57B` shell on `P2SH20`), consolidated the repository to unified v4.1 templates (`templates/pq-vault-v4-slhdsa-128s.template.{json,check.mjs,test.mjs}` and `templates/pq-vault-v4-mmr-multisig.template.{json,check.mjs,test.mjs}`), moved `rev3.0`'s `317B` wrapper to [Appendix C](#appendix-c--legacy-inline-op_checksig-wrapper-rev30-317b), and referenced [PQVault](https://pqvault.cash) (`rev3.0` mainnet deployment with Lean 4, Z3 SMT, and BCHN C++20 differential verification).
+- Introduced the 3-layer Universal Post-Quantum Vault Architecture: immutable `57B` `P2SH32`/`P2SH20` shell (`0x226a2d23...f8bd`), `59B` (`100B`-wire) followers (`0x4f` sentinel), and four pluggable routers — **Profile A** (`169B`), **Profile B** (`153B`, `P2PKH32` on both legs), **Profile C** (`89B`), and **MMR Multisig** (`169B`, [Appendix D](#appendix-d--scheme-agnostic-mmr-m-of-n-multisig-profile-router_ms)) — with Layer 2 outpoint pinning (`spend_script || curr_txhash || LE5(curr_vout)`), raw-message Pure SLH-DSA (`41B` `hybrid_cds_prefix`), and trailing `<1>` `CLEANSTACK` enforcement.
+- Added spend-time Layer 3 modules: `12B` O(1) `cs_cds_tail` (~880–900 SLH-DSA inputs/TX, including Pure-PQ Profile C via ephemeral `P_eph`), `316B` zero-`OP_CHECKSIG` `SHA256-S16` `'HYB-AGG\x01'` `tx_builder` (~75–100+ pure-PQ inputs/TX, `<64B` sole-leader guard), and `35B` `ms_witness_pin` (`0x537c2062...c08b`) for zero-malleability multisig spends.
+- Verified all 6 Profile A/B/C aggregated BCH + CashTokens spend paths live on BCH mainnet (`P2SH20`) and consolidated unified `v4.1` templates (`pq-vault-v4-slhdsa-128s.template.*`, `pq-vault-v4-mmr-multisig.template.*`).
+- Archived `rev3.0`'s `317B` inline wrapper to [Appendix C](#appendix-c--legacy-inline-op_checksig-wrapper-rev30-317b) and referenced [PQVault](https://pqvault.cash) (`rev3.0` mainnet deployment with Lean 4, Z3 SMT, and BCHN C++20 verification).
 
 **Revision 3.0** (tags: [GitLab](https://gitlab.com/0353F40E/pqcash/-/tags/rev3.0), [GitHub](https://github.com/A60AB5450353F40E/pqcash/releases/tag/rev3.0))
 - Introduced the universal, scheme-agnostic `317B` `P2SH32`/`P2SH20` wrapper with parameterized self-pinning, strict `{0, 1}` routing, `P2PKH32` key authentication, MAST lazy loading, hidden `118B` `'HYB-MIG\x02'` zero-`OP_CHECKSIG` escape, `56B` `hybrid_prefix`, and factored `slhdsa_init` (`294B`) + `slhdsa_cds_core` (`319B`), verified live on mainnet ([Hybrid TX `aebd17ed...7732`](https://bchexplorer.cash/tx/aebd17ed98e54d0175371052c1798bf49a47f300d8d4ae5be00a6949c5987732) · [Escape TX `265b690d...4535`](https://bchexplorer.cash/tx/265b690d764ea3ce0a16fd1600335a160d45468b3359b1f982993cdf03e44535)).
