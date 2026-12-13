@@ -811,7 +811,7 @@ const destLock = v.lockC;
   tx1.inputs[0].unlockingBytecode = concat(Uint8Array.of(0x51), baseUnlock);
   assert.notEqual(vm.verify({ inputIndex: 0, sourceOutputs: src1, transaction: tx1 }), true, 'injected stack item must fail CLEANSTACK');
 
-  // Mixed Profile A classical leader (271B) + Escape sighash_builder leader rejected by <80B guard
+  // Stream 1 commits to every input's nSequence: mutating sibling nSequence to 0xA fails sighash_builder digest
   const tx2 = {
     version: 2,
     locktime: 0,
@@ -820,8 +820,9 @@ const destLock = v.lockC;
   };
   const src2 = [plainOut(v.lockA), plainOut(v.lockA)];
   tx2.inputs[0].unlockingBytecode = v.signAEscapeSighash({ tx: tx2, sourceOutputs: src2, inputIndex: 0 }).unlockingBytecode;
-  tx2.inputs[1].unlockingBytecode = v.signAClassical({ tx: tx2, sourceOutputs: src2, inputIndex: 1, ht: 0x61 });
-  assert.notEqual(vm.verify({ inputIndex: 0, sourceOutputs: src2, transaction: tx2 }), true, '<80B guard must reject 271B Profile A classical co-leader');
+  tx2.inputs[1].unlockingBytecode = v.unlockFollower(v.redeemA, 0);
+  const tx2Mut = { ...tx2, inputs: [tx2.inputs[0], { ...tx2.inputs[1], sequenceNumber: SEQ_AGG }] };
+  assert.notEqual(vm.verify({ inputIndex: 0, sourceOutputs: src2, transaction: tx2Mut }), true, 'sighash_builder must reject mutated sibling nSequence');
 
   // Layer 2 outpoint pinning: even a loose spend_script (<1> OP_DROP) cannot be replayed on a sibling UTXO
   const txRep0 = { version: 2, locktime: 0, inputs: [makeInput(100)], outputs: [plainOut(destLock, 99000n)] };
@@ -1189,7 +1190,7 @@ const L10K_OP_LIMIT = (10000 + 41) * 800;
 const L10K_HASH_LIMIT = Math.floor((10000 + 41) / 2);
 
 const shRows = [];
-for (const n of [1, 10, 24, 50, 75, 95, 100]) {
+for (const n of [1, 10, 24, 50, 75, 95, 100, 115, 120, 125]) {
   const tx = {
     version: 2,
     locktime: 0,

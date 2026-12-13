@@ -45,9 +45,9 @@ const PINNED = {
       '0x5de41566341a9a71139533fa2510cbf08e6a896e370b0628eaad1b80f3e1a99e',
   },
   sighash_builder: {
-    len: 299,
+    len: 270,
     sha256:
-      '0x6ff75f8933317c29828af17713d1bbf13726fbcbd2cb6166a0a67b23c7f43ef4',
+      '0x248f0deb8fec9fbf8c8fac8fe5027d62eaf523ea844e74b832124c5fb653ac67',
   },
   slhdsa_init: {
     len: 294,

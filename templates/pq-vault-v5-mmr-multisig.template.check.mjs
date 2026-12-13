@@ -18,7 +18,7 @@ const SHELL_SUFFIX_HEX =
 const V5_SHELL_PATTERN_FINGERPRINT =
   '7afae434987b68c21a7f034ab3febe22fdcd0df6bc69249a24483da802035ad6';
 const ROUTER_MS_PATTERN_FINGERPRINT =
-  'a81519dc922c694296689aa88c5724ed4fc0ca0dda8406bae206f4f620002763';
+  'c7e6cf553fad9e9fa61dd07d110ab19d00fc97190d28254b0f7429eaa93d1a3a';
 
 const PINNED = {
   ms_witness_pin: {
@@ -77,7 +77,7 @@ const structure = {
   shellPatternFingerprintOk:
     V5_SHELL_PATTERN_FINGERPRINT !== null &&
     shellFp.fingerprint === V5_SHELL_PATTERN_FINGERPRINT,
-  routerLen167: router.length === 167,
+  routerLen135: router.length === 135,
   routerPatternFingerprintOk:
     ROUTER_MS_PATTERN_FINGERPRINT !== null &&
     routerFp.fingerprint === ROUTER_MS_PATTERN_FINGERPRINT,
