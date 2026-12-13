@@ -1,152 +1,142 @@
 {
   "$schema": "https://libauth.org/schemas/wallet-template-v0.schema.json",
-  "description": "Universal 3-Layer Post-Quantum Vault Architecture (v4.1): immutable 57B P2SH32/P2SH20 outer shell with 59B (100B wire) cross-input followers, three pluggable MASTed leader_router profiles — A: (Schnorr AND PQ_1) OR PQ_2 (169B), B: Schnorr OR PQ (153B), C: Pure PQ (89B) — pinning every PQ signature to spend_script || curr_txhash || LE5(curr_vout) against replay, and spend-time signed spend_scripts (12B O(1) cs_cds_tail for ~880+ inputs/TX or 316B zero-OP_CHECKSIG SHA256-S16 'HYB-AGG\\x01' tx_builder for ~75-100+ inputs/TX), instantiated with FIPS 205 Pure SLH-DSA-SHA2-128s.",
-  "name": "Universal Post-Quantum Vault v4.1 (SLH-DSA-SHA2-128s)",
+  "description": "Universal 3-Layer Post-Quantum Vault Architecture (v5.0): immutable 62B P2SH32/P2SH20 outer shell with 64B (105B wire) cross-input followers opted in via nSequence nibble 6 (bits 27..24 == 0xA, BIP68/OP_CSV compatible), three pluggable single-SHA256 zero-altstack MASTed leader_router profiles in deployment order — A: secp0 OR scheme1 (105B), B: scheme0 OR scheme1 (69B branchless), C: scheme0 (62B fixed-size) — pinning every CDS leg to fixed 69B (SHA256(spend_script) || curr_txhash || LE5(curr_vout)) against replay, and two unified spend-time Layer 3 sighash modes: 12B O(1) cs_cds_sighash (~865 inputs/TX) or 299B zero-OP_CHECKSIG SHA256-S16 'PQV-SH\\x05\\x00' sighash_builder (~75-100+ inputs/TX), instantiated with FIPS 205 Pure SLH-DSA-SHA2-128s.",
+  "name": "Universal Post-Quantum Vault v5.0 (SLH-DSA-SHA2-128s)",
   "entities": {},
   "scenarios": {
-    "debug_a_hybrid_agg": {
-      "description": "Profile A Hybrid leader (cs_cds_tail, aggregating) — replace with scenario from https://tx-debugger-4e98d2.gitlab.io/",
-      "name": "Debug Stub (Profile A: Hybrid Leader)"
+    "debug_a_classical": {
+      "description": "Profile A Classical Schnorr leader (271B unlock / 314B wire; set nSequence nibble 6 == 0xA to aggregate) — replace with scenario from https://tx-debugger-4e98d2.gitlab.io/",
+      "name": "Debug Stub (Profile A: Classical Leader)"
     },
-    "debug_a_escape_agg": {
-      "description": "Profile A Escape leader (tx_builder, zero OP_CHECKSIG) — replace with scenario from https://tx-debugger-4e98d2.gitlab.io/",
+    "debug_a_escape_sighash": {
+      "description": "Profile A Pure-PQ Escape leader (sighash_builder, zero OP_CHECKSIG; nSequence nibble 6 == 0xA to aggregate)",
       "name": "Debug Stub (Profile A: Escape Leader)"
     },
     "debug_a_follower": {
-      "description": "Profile A Aggregated follower (59B unlock / 100B wire)",
+      "description": "Profile A Aggregated follower (64B unlock / 105B wire, nSequence nibble 6 != 0xA)",
       "name": "Debug Stub (Profile A: Follower)"
     },
-    "debug_b_classical": {
-      "description": "Profile B Classical Schnorr leader (315B unlock / 358B wire w/ <-1>; 314B / 357B w/o)",
-      "name": "Debug Stub (Profile B: Classical Leader)"
+    "debug_b_hybrid": {
+      "description": "Profile B Hybrid leader (cs_cds_sighash; set nSequence nibble 6 == 0xA e.g. 0xfaffffff to aggregate)",
+      "name": "Debug Stub (Profile B: Hybrid Leader)"
     },
-    "debug_b_escape_agg": {
-      "description": "Profile B Pure-PQ Escape leader (tx_builder, zero OP_CHECKSIG)",
+    "debug_b_escape_sighash": {
+      "description": "Profile B Escape leader (sighash_builder, zero OP_CHECKSIG; nSequence nibble 6 == 0xA to aggregate)",
       "name": "Debug Stub (Profile B: Escape Leader)"
     },
     "debug_b_follower": {
-      "description": "Profile B Aggregated follower (59B unlock / 100B wire)",
+      "description": "Profile B Aggregated follower (64B unlock / 105B wire, nSequence nibble 6 != 0xA)",
       "name": "Debug Stub (Profile B: Follower)"
     },
-    "debug_c_cs_cds_agg": {
-      "description": "Profile C Pure-PQ leader (ephemeral cs_cds_tail, ~880+ inputs/TX)",
+    "debug_c_cs_cds": {
+      "description": "Profile C Pure-PQ leader (ephemeral cs_cds_sighash, ~865 inputs/TX w/ nSequence nibble 6 == 0xA)",
       "name": "Debug Stub (Profile C: Pure-PQ Leader)"
     },
-    "debug_c_tx_builder_agg": {
-      "description": "Profile C Pure-PQ leader (tx_builder, zero OP_CHECKSIG)",
+    "debug_c_sighash": {
+      "description": "Profile C Pure-PQ leader (sighash_builder, zero OP_CHECKSIG; nSequence nibble 6 == 0xA to aggregate)",
       "name": "Debug Stub (Profile C: Pure-PQ 0-CS Leader)"
     },
     "debug_c_follower": {
-      "description": "Profile C Aggregated follower (59B unlock / 100B wire)",
+      "description": "Profile C Aggregated follower (64B unlock / 105B wire, nSequence nibble 6 != 0xA)",
       "name": "Debug Stub (Profile C: Follower)"
     }
   },
   "scripts": {
     "prevout_a": {
       "lockingType": "p2sh32",
-      "name": "Layer 1: prevout_a — Profile A Shell (57B P2SH32 / sole-owner P2SH20)",
-      "script": "// Immutable 57B outer shell (zero altstack; P2SH32 = 128-bit PQ; 'p2sh20' is sole-owner legacy compat only, 80-bit Grover).\n//   Follower (depth = 1): [leader_idx] -> 59B unlock (100B wire for leader_idx <= 16)\n//   Leader   (depth > 1): [(<-1>), ...args..., spend_script, sig, pk, cds_body, sel, router_a]\nOP_DEPTH OP_1SUB OP_IF\n  OP_DUP OP_SHA256 param_router_a_hash OP_EQUALVERIFY\n  <6> OP_DEFINE <6> OP_INVOKE\nOP_ELSE\n  OP_DUP OP_UTXOBYTECODE OP_INPUTINDEX OP_UTXOBYTECODE OP_EQUALVERIFY\n  OP_INPUTBYTECODE <1> OP_SPLIT OP_DROP <0x4f> OP_EQUAL\nOP_ENDIF"
+      "name": "Layer 1: prevout_a — Profile A Shell (62B P2SH32 / sole-owner P2SH20)",
+      "script": "// Immutable 62B outer shell (P2SH32 = 128-bit PQ; 'p2sh20' is sole-owner legacy compat only, 80-bit Grover).\n// Aggregation opt-in: nSequence nibble 6 (bits 27..24) == 0xA (e.g. 0xfaffffff, or 0x0a00xxxx w/ BIP68/OP_CSV).\n//   Follower (depth = 1): [leader_idx] (leader nSeq[27:24] == 0xA, self nSeq[27:24] != 0xA) -> 64B unlock (105B wire)\n//   Main     (sel = <1>): [secp_sig_ht, secp_pk, <1>, router_a]\n//   Escape   (sel = <0>): [...args..., esc_sig, esc_pk, spend_script, esc_cds_body, <0>, router_a]\nOP_DEPTH OP_1SUB OP_IF\n  OP_DUP OP_SHA256 param_router_a_hash OP_EQUALVERIFY\n  <0> OP_DEFINE <0> OP_INVOKE\nOP_ELSE\n  OP_INPUTINDEX\n  OP_BEGIN\n    OP_DUP OP_UTXOBYTECODE OP_TOALTSTACK\n    OP_INPUTSEQUENCENUMBER <24> OP_RSHIFTNUM <16> OP_MOD <10> OP_NUMEQUAL\n  OP_UNTIL\n  OP_FROMALTSTACK OP_FROMALTSTACK OP_EQUAL\nOP_ENDIF"
     },
     "prevout_b": {
       "lockingType": "p2sh32",
-      "name": "Layer 1: prevout_b — Profile B Shell (57B P2SH32 / sole-owner P2SH20)",
-      "script": "// Immutable 57B outer shell (identical bytecode to prevout_a, committing to router_b; 'p2sh20' is sole-owner only, 80-bit Grover).\n//   Follower (depth = 1): [leader_idx] -> 59B unlock (100B wire for leader_idx <= 16)\n//   Main     (sel = <1>): [(<-1> iff ht in {0x41,0x61}), secp_sig_ht, secp_pk, <1>, router_b]\n//   Escape   (sel = <0>): [(<-1>), ...args..., spend_script, esc_sig, esc_pk, esc_cds_body, <0>, router_b]\nOP_DEPTH OP_1SUB OP_IF\n  OP_DUP OP_SHA256 param_router_b_hash OP_EQUALVERIFY\n  <6> OP_DEFINE <6> OP_INVOKE\nOP_ELSE\n  OP_DUP OP_UTXOBYTECODE OP_INPUTINDEX OP_UTXOBYTECODE OP_EQUALVERIFY\n  OP_INPUTBYTECODE <1> OP_SPLIT OP_DROP <0x4f> OP_EQUAL\nOP_ENDIF"
+      "name": "Layer 1: prevout_b — Profile B Shell (62B P2SH32 / sole-owner P2SH20)",
+      "script": "// Immutable 62B outer shell (identical bytecode to prevout_a, committing to router_b; 'p2sh20' is sole-owner only, 80-bit Grover).\n//   Follower (depth = 1): [leader_idx] (leader nSeq[27:24] == 0xA, self nSeq[27:24] != 0xA) -> 64B unlock (105B wire)\n//   Leader   (depth > 1): [...args..., sig, pk, spend_script, sel, sibling_hash, cds_body, router_b]\nOP_DEPTH OP_1SUB OP_IF\n  OP_DUP OP_SHA256 param_router_b_hash OP_EQUALVERIFY\n  <0> OP_DEFINE <0> OP_INVOKE\nOP_ELSE\n  OP_INPUTINDEX\n  OP_BEGIN\n    OP_DUP OP_UTXOBYTECODE OP_TOALTSTACK\n    OP_INPUTSEQUENCENUMBER <24> OP_RSHIFTNUM <16> OP_MOD <10> OP_NUMEQUAL\n  OP_UNTIL\n  OP_FROMALTSTACK OP_FROMALTSTACK OP_EQUAL\nOP_ENDIF"
     },
     "prevout_c": {
       "lockingType": "p2sh32",
-      "name": "Layer 1: prevout_c — Profile C Shell (57B P2SH32 / sole-owner P2SH20)",
-      "script": "// Immutable 57B outer shell (identical bytecode to prevout_a, committing to router_c; 'p2sh20' is sole-owner only, 80-bit Grover).\n//   Follower (depth = 1): [leader_idx] -> 59B unlock (100B wire for leader_idx <= 16)\n//   Leader   (depth > 1): [(<-1>), ...args..., spend_script, pq_sig, pq_cds_body, router_c]\nOP_DEPTH OP_1SUB OP_IF\n  OP_DUP OP_SHA256 param_router_c_hash OP_EQUALVERIFY\n  <6> OP_DEFINE <6> OP_INVOKE\nOP_ELSE\n  OP_DUP OP_UTXOBYTECODE OP_INPUTINDEX OP_UTXOBYTECODE OP_EQUALVERIFY\n  OP_INPUTBYTECODE <1> OP_SPLIT OP_DROP <0x4f> OP_EQUAL\nOP_ENDIF"
+      "name": "Layer 1: prevout_c — Profile C Shell (62B P2SH32 / sole-owner P2SH20)",
+      "script": "// Immutable 62B outer shell (identical bytecode to prevout_a, committing to router_c; 'p2sh20' is sole-owner only, 80-bit Grover).\n//   Follower (depth = 1): [leader_idx] (leader nSeq[27:24] == 0xA, self nSeq[27:24] != 0xA) -> 64B unlock (105B wire)\n//   Leader   (depth > 1): [...args..., sig, pk, spend_script, cds_body, router_c]\nOP_DEPTH OP_1SUB OP_IF\n  OP_DUP OP_SHA256 param_router_c_hash OP_EQUALVERIFY\n  <0> OP_DEFINE <0> OP_INVOKE\nOP_ELSE\n  OP_INPUTINDEX\n  OP_BEGIN\n    OP_DUP OP_UTXOBYTECODE OP_TOALTSTACK\n    OP_INPUTSEQUENCENUMBER <24> OP_RSHIFTNUM <16> OP_MOD <10> OP_NUMEQUAL\n  OP_UNTIL\n  OP_FROMALTSTACK OP_FROMALTSTACK OP_EQUAL\nOP_ENDIF"
     },
 
     "router_a": {
-      "name": "Layer 2: Profile A Router — (Schnorr AND PQ_1) OR PQ_2 (169B, Fn <6>)",
-      "script": "// Zero altstack. Authenticates sig over raw (spend_script || curr_txhash || LE5(curr_vout))\n// (Pure SLH-DSA, no external pre-hash, outpoint-pinned against replay) BEFORE invoking spend_script.\n// Trailing <1> enforces CLEANSTACK (spend_script must leave []).\n// Entry: [(<-1>), ...args..., spend_script, sig, pk, cds_body, sel]\nOP_DUP OP_SIZE OP_EQUALVERIFY OP_IF\n  param_compound_pk_hash\n  param_main_cds_hash\nOP_ELSE\n  param_esc_pk_hash\n  param_esc_cds_hash\nOP_ENDIF\nOP_ROT OP_DUP OP_SHA256 OP_ROT OP_EQUALVERIFY\n<1> OP_DEFINE\nOP_SWAP OP_DUP OP_HASH256 OP_ROT OP_EQUALVERIFY\nOP_ROT OP_DUP <2> OP_DEFINE\nOP_INPUTINDEX OP_OUTPOINTTXHASH OP_CAT\nOP_INPUTINDEX OP_OUTPOINTINDEX <5> OP_NUM2BIN OP_CAT\nOP_SWAP <1> OP_INVOKE OP_VERIFY\n<2> OP_INVOKE\n<1>"
+      "name": "Layer 2: Profile A Router — secp0 OR scheme1 (105B, Zero Altstack, Fn <0>)",
+      "script": "// Classical daily driver + mempool-safe stateless PQ escape (both keys & escape scheme stay hidden behind SHA256).\n// Main   (sel = <1>): [secp_sig_ht, secp_pk, <1>] (scriptCode = router_a)\n//   BIP143 commits to curr.nSequence under every sighash flag. Wallets set nSequence nibble 6 == 0xA\n//   (e.g. 0xfaffffff) ONLY when aggregating with full-TX sighashes (default ht = 0x61), emit at most one\n//   0xA leader per scriptPubKey per TX, and treat any classically spent Profile A address as burned (no reuse).\n// Escape (sel = <0>): [...args..., esc_sig, esc_pk, spend_script, esc_cds_body, <0>]\n//   bh = SHA256(SHA256(esc_cds_body) || SHA256(esc_pk)); pins esc_sig to fixed 69B (SHA256(spend_script) || curr_txhash || LE5(curr_vout)).\nOP_DUP OP_SIZE OP_EQUALVERIFY OP_IF\n  OP_DUP OP_SHA256 param_secp_pk_hash OP_EQUALVERIFY\n  OP_CHECKSIGVERIFY\nOP_ELSE\n  OP_DUP <1> OP_DEFINE OP_SHA256\n  <2> OP_PICK OP_SHA256 OP_CAT OP_SHA256\n  param_esc_branch_hash OP_EQUALVERIFY\n  OP_DUP <2> OP_DEFINE OP_SHA256\n  OP_INPUTINDEX OP_OUTPOINTTXHASH OP_CAT\n  OP_INPUTINDEX OP_OUTPOINTINDEX <5> OP_NUM2BIN OP_CAT\n  OP_SWAP <1> OP_INVOKE OP_VERIFY\n  <2> OP_INVOKE\nOP_ENDIF\n<1>"
     },
     "router_b": {
-      "name": "Layer 2: Profile B Router — Schnorr OR PQ Escape (153B, Fn <6>)",
-      "script": "// Classical daily spends + mempool-safe stateless PQ escape / pure-SLH mode (both keys stay hidden behind HASH256).\n// Main   (sel = <1>): [(<-1> iff ht in {0x41, 0x61}), secp_sig_ht, secp_pk, <1>]\n//   Requires <-1> iff ht == 0x41 or 0x61 (SIGHASH_ALL [| UTXOS]); forbids <-1> on all other flags.\n//   Wallet note: signing with 0x41/0x61 implicitly authorizes all same-scriptPubKey follower inputs in the TX;\n//   put at most one <-1> leader per scriptPubKey in a TX to avoid follower leader_idx malleability.\n// Escape (sel = <0>): [(<-1>), ...args..., spend_script, esc_sig, esc_pk, esc_cds_body, <0>]\n//   Pins esc_sig to raw (spend_script || curr_txhash || LE5(curr_vout)) against replay; never reveals secp_pk.\nOP_DUP OP_SIZE OP_EQUALVERIFY OP_IF\n  OP_DUP OP_HASH256 param_secp_pk_hash OP_EQUALVERIFY\n  OP_OVER OP_SIZE OP_1SUB OP_SPLIT OP_NIP OP_TOALTSTACK\n  OP_CHECKSIGVERIFY\n  OP_FROMALTSTACK <0xdf> OP_AND <0x41> OP_EQUAL OP_IF\n    <-1> OP_EQUALVERIFY\n  OP_ENDIF\nOP_ELSE\n  OP_DUP OP_SHA256 param_esc_cds_hash OP_EQUALVERIFY\n  <1> OP_DEFINE\n  OP_DUP OP_HASH256 param_esc_pk_hash OP_EQUALVERIFY\n  OP_ROT OP_DUP <2> OP_DEFINE\n  OP_INPUTINDEX OP_OUTPOINTTXHASH OP_CAT\n  OP_INPUTINDEX OP_OUTPOINTINDEX <5> OP_NUM2BIN OP_CAT\n  OP_SWAP <1> OP_INVOKE OP_VERIFY\n  <2> OP_INVOKE\nOP_ENDIF\n<1>"
+      "name": "Layer 2: Profile B Router — scheme0 OR scheme1 (69B, Branchless, Zero Altstack, Fn <0>)",
+      "script": "// Reusable-address hybrid + hidden backup (default: (Schnorr AND PQ_1) OR PQ_2).\n// Zero altstack, branchless 2-leaf Merkle commitment: root = SHA256(main_bh || esc_bh),\n// where bh = SHA256(SHA256(cds_body) || SHA256(pk)).\n// Authenticates sig over fixed 69B (SHA256(spend_script) || curr_txhash || LE5(curr_vout)) BEFORE invoking spend_script.\n// Trailing <1> enforces CLEANSTACK (spend_script must leave []).\n// Entry: [...args..., sig, pk, spend_script, sel, sibling_hash, cds_body]\n//   main (scheme0): sel = <1>, sibling_hash = esc_bh\n//   esc  (scheme1): sel = <0>, sibling_hash = main_bh\nOP_DUP <1> OP_DEFINE OP_SHA256\n<4> OP_PICK OP_SHA256 OP_CAT OP_SHA256\nOP_ROT OP_DUP OP_SIZE OP_EQUALVERIFY OP_ROLL\nOP_CAT OP_SHA256 param_b_root OP_EQUALVERIFY\nOP_DUP <2> OP_DEFINE OP_SHA256\nOP_INPUTINDEX OP_OUTPOINTTXHASH OP_CAT\nOP_INPUTINDEX OP_OUTPOINTINDEX <5> OP_NUM2BIN OP_CAT\nOP_SWAP <1> OP_INVOKE OP_VERIFY\n<2> OP_INVOKE\n<1>"
     },
     "router_c": {
-      "name": "Layer 2: Profile C Router — Single-Leg Pure PQ (89B w/ 32B pq_pk, Fn <6>)",
-      "script": "// Zero altstack, zero secp256k1 keys at rest (raw pq_pk stays private inside MAST until first spend).\n// Authenticates pq_sig over raw (spend_script || curr_txhash || LE5(curr_vout)) (Pure SLH-DSA,\n// no external pre-hash, outpoint-pinned against replay), then invokes spend_script.\n// Entry: [(<-1>), ...args..., spend_script, pq_sig, pq_cds_body]\nOP_DUP OP_SHA256 param_pq_cds_hash OP_EQUALVERIFY\n<1> OP_DEFINE\nOP_SWAP OP_DUP <2> OP_DEFINE\nOP_INPUTINDEX OP_OUTPOINTTXHASH OP_CAT\nOP_INPUTINDEX OP_OUTPOINTINDEX <5> OP_NUM2BIN OP_CAT\nparam_pq_pk\n<1> OP_INVOKE OP_VERIFY\n<2> OP_INVOKE\n<1>"
+      "name": "Layer 2: Profile C Router — scheme0 (62B, Fixed-Size, Zero Altstack, Fn <0>)",
+      "script": "// Minimalist single-leg pure-PQ (or any single CDS scheme) endgame vault.\n// Zero altstack, fixed 62B regardless of key size (bh = SHA256(SHA256(cds_body) || SHA256(pk))).\n// Authenticates sig over fixed 69B (SHA256(spend_script) || curr_txhash || LE5(curr_vout)) BEFORE invoking spend_script.\n// Trailing <1> enforces CLEANSTACK (spend_script must leave []).\n// Entry: [...args..., sig, pk, spend_script, cds_body]\nOP_DUP <1> OP_DEFINE OP_SHA256\n<2> OP_PICK OP_SHA256 OP_CAT OP_SHA256\nparam_c_branch_hash OP_EQUALVERIFY\nOP_DUP <2> OP_DEFINE OP_SHA256\nOP_INPUTINDEX OP_OUTPOINTTXHASH OP_CAT\nOP_INPUTINDEX OP_OUTPOINTINDEX <5> OP_NUM2BIN OP_CAT\nOP_SWAP <1> OP_INVOKE OP_VERIFY\n<2> OP_INVOKE\n<1>"
     },
 
-    "cs_cds_tail": {
-      "name": "Layer 3: cs_cds_tail — O(1) OP_SIGHASH Gadget (12B Constant scriptCode, Fn <7>)",
-      "script": "// Invoked as Fn <7> so OP_CHECKSIGVERIFY commits to this constant 12B scriptCode (zero circularity).\n// Precondition: mid (32B), ht (1B), and secp_pk (33B; real or fresh ephemeral P_eph) are pinned inside\n// the PQ-authenticated spend_script. Strict 64B BCH Schnorr enforces 128-bit QROM binding (Theorem 1).\n// Entry: [secp_tx_sig (64B), mid (32B), ht (1B), secp_pk (33B)] -> []\n<3> OP_PICK OP_SIZE <64> OP_NUMEQUALVERIFY\n<2> OP_ROLL OP_CAT\nOP_OVER OP_CHECKSIGVERIFY\nOP_CHECKDATASIGVERIFY"
+    "cs_cds_sighash": {
+      "name": "Layer 3: cs_cds_sighash — O(1) Native Sighash Gadget (12B Constant scriptCode, Fn <3>)",
+      "script": "// Invoked as Fn <3> so OP_CHECKSIGVERIFY commits to this constant 12B scriptCode (zero circularity).\n// Precondition: mid (32B), ht (1B), and secp_pk (33B; real or fresh ephemeral P_eph) are pinned inside\n// the PQ-authenticated spend_script. Strict 64B BCH Schnorr enforces 128-bit QROM binding (Theorem 1).\n// Entry: [secp_tx_sig (64B), mid (32B), ht (1B), secp_pk (33B)] -> []\n<3> OP_PICK OP_SIZE <64> OP_NUMEQUALVERIFY\n<2> OP_ROLL OP_CAT\nOP_OVER OP_CHECKSIGVERIFY\nOP_CHECKDATASIGVERIFY"
     },
-    "spend_script_cs_cds_agg": {
-      "name": "Layer 3 Example: Aggregating O(1) SIGHASH_UTXOS spend_script (~880+ inputs/TX)",
-      "script": "// Args on stack: [<-1>, secp_tx_sig (64B), (filler)] -> []\n// Works for Profile A (real secp_pk) and Profile C (fresh ephemeral P_eph; q = 1 under Theorem 1).\n// Wallets must put at most one <-1> leader per scriptPubKey in a transaction.\nfiller_check\n</* mid = SHA256(SighashPreimage(tx, scriptCode = cs_cds_tail, ht = 0x61)) (32B) */>\n<0x61>\n</* secp_pk (33B; real or fresh ephemeral P_eph) */>\n<cs_cds_tail> <7> OP_DEFINE <7> OP_INVOKE\n<-1> OP_EQUALVERIFY"
+    "spend_script_cs_cds": {
+      "name": "Layer 3 Mode 1: Unified O(1) cs_cds_sighash spend_script (Single or Aggregating ~865 inputs/TX)",
+      "script": "// Args on stack: [secp_tx_sig (64B), (filler)] -> []\n// Works for Profile B Hybrid (real secp_pk), Profile A/B Escape, and Profile C (fresh ephemeral P_eph; q = 1).\n// BIP143 commits to curr.nSequence under EVERY sighash flag: leave nSequence nibble 6 != 0xA (e.g. 0xffffffff)\n// for single-input / partial-sighash spends, or set nibble 6 == 0xA (e.g. 0xfaffffff, or 0x0a00xxxx w/ BIP68)\n// strictly with full-TX sighashes (ht = 0x61) and at most one 0xA leader per scriptPubKey in the TX.\nfiller_check\n</* mid = SHA256(SighashPreimage(tx, scriptCode = cs_cds_sighash, ht)) (32B) */>\n</* 1B BCH sighash byte ht (0x61 required when aggregating with nSequence nibble 6 == 0xA) */>\n</* secp_pk (33B; real or fresh ephemeral P_eph) */>\n<cs_cds_sighash> <3> OP_DEFINE <3> OP_INVOKE"
     },
-    "spend_script_cs_cds_single": {
-      "name": "Layer 3 Example: Non-Aggregating Arbitrary-Sighash spend_script",
-      "script": "// Args on stack: [secp_tx_sig (64B), (filler)] -> [] (no <-1>; slot-0 len == 64 != 1 blocks 0x4f)\n// Supports any current or future BCH sighash flag (ALL, SINGLE, NONE, ANYONECANPAY, UTXOS, etc.).\nfiller_check\n</* mid = SHA256(SighashPreimage(tx, scriptCode = cs_cds_tail, ht)) (32B) */>\n</* any 1B BCH sighash byte ht */>\n</* secp_pk (33B; real or fresh ephemeral P_eph) */>\n<cs_cds_tail> <7> OP_DEFINE <7> OP_INVOKE"
-    },
-    "spend_script_tx_builder_agg": {
-      "name": "Layer 3 Example: Zero-OP_CHECKSIG Aggregating spend_script ('HYB-AGG\\x01', ~75-100+ inputs/TX)",
-      "script": "// Args on stack: [<-1>, (filler)] -> [] (survives full secp256k1 deprecation)\n// Enforces <64B sole-leader guard across all other same-scriptPubKey inputs.\n// Signer MUST enforce the transaction-wide CashTokens introspection refusal rule.\nfiller_check\n<-1> OP_EQUALVERIFY\n<0x01>\ntx_builder\n</* hyb_agg_digest (32B) */> OP_EQUALVERIFY"
-    },
-    "spend_script_tx_builder_single": {
-      "name": "Layer 3 Example: Zero-OP_CHECKSIG Single-Input spend_script ('HYB-AGG\\x01')",
-      "script": "// Args on stack: [(filler)] -> [] (no <-1>; blocks followers via CLEANSTACK & slot-0 len != 1)\n// Signer MUST enforce the transaction-wide CashTokens introspection refusal rule.\nfiller_check\n<0x00>\ntx_builder\n</* hyb_agg_digest (32B) */> OP_EQUALVERIFY"
+    "spend_script_sighash_builder": {
+      "name": "Layer 3 Mode 2: Unified Zero-OP_CHECKSIG sighash_builder spend_script ('PQV-SH\\x05\\x00', ~75-100+ inputs/TX)",
+      "script": "// Args on stack: [(filler)] -> [] (survives full secp256k1 deprecation; single or aggregating).\n// Stream 1 commits to every input's nSequence (set leader nibble 6 == 0xA to aggregate, != 0xA for single-input),\n// and Stream 2 unconditionally enforces the <80B sole-leader guard on all other same-scriptPubKey inputs.\n// Signer MUST enforce the transaction-wide CashTokens introspection refusal rule.\nfiller_check\nsighash_builder\n</* sighash_digest (32B) */> OP_EQUALVERIFY"
     },
 
-    "input_a_hybrid_agg": {
-      "passes": ["debug_a_hybrid_agg"],
-      "name": "Unlock (Profile A): Hybrid Aggregating Leader (cs_cds_tail)",
+    "input_a_classical": {
+      "passes": ["debug_a_classical"],
+      "name": "Unlock (Profile A): Classical Schnorr Leader (271B Unlock / 314B Wire)",
       "unlocks": "prevout_a",
-      "script": "<-1> // 0x4f opt-in aggregation marker\n</* secp_tx_sig (64B BCH Schnorr over SHA256(mid)) */> // [[ secp_tx_sig ]]\nfiller_push\n<spend_script_cs_cds_agg> // [[ spend_script ]]\n</* compound_cds_sig: 0x40 || secp_cds_sig (64B) || slhdsa_sig (7,856B); signs spend_script || curr_txhash || LE5(curr_vout) */> // [[ compound_sig ]]\nparam_compound_pk // [[ compound_pk ]]\n<verifier_body> // [[ main_cds_body ]]\n<1> // [[ sel_hybrid ]]\n<router_a> // [[ leader_router ]]"
+      "script": "</* secp_sig_ht (64B BCH Schnorr or DER ECDSA || ht; scriptCode = router_a; set nSequence nibble 6 == 0xA only w/ ht = 0x61/0x41 to aggregate) */> // [[ secp_sig_ht ]]\nparam_secp_pk // [[ secp_pk ]]\n<1> // [[ sel_classical ]]\n<router_a> // [[ leader_router ]]"
     },
-    "input_a_escape_agg": {
-      "passes": ["debug_a_escape_agg"],
-      "name": "Unlock (Profile A): Escape Aggregating Leader (tx_builder, 0 OP_CHECKSIG)",
+    "input_a_escape_sighash": {
+      "passes": ["debug_a_escape_sighash"],
+      "name": "Unlock (Profile A): Pure-PQ Escape Leader (sighash_builder, 0 OP_CHECKSIG)",
       "unlocks": "prevout_a",
-      "script": "<-1> // 0x4f opt-in aggregation marker\nfiller_push\n<spend_script_tx_builder_agg> // [[ spend_script ]]\n</* esc_sig (7,856B Pure SLH-DSA; signs spend_script || curr_txhash || LE5(curr_vout)) */> // [[ esc_sig ]]\nparam_esc_pq_pk // [[ esc_pk ]]\n<plugin_esc_pq_cds_body> // [[ esc_cds_body ]]\n<0> // [[ sel_escape ]]\n<router_a> // [[ leader_router ]]"
+      "script": "filler_push\n</* esc_sig (7,856B Pure SLH-DSA; signs SHA256(spend_script) || curr_txhash || LE5(curr_vout)) */> // [[ esc_sig ]]\nparam_esc_pq_pk // [[ esc_pk ]]\n<spend_script_sighash_builder> // [[ spend_script ]]\n<plugin_esc_pq_cds_body> // [[ esc_cds_body ]]\n<0> // [[ sel_escape ]]\n<router_a> // [[ leader_router ]]"
     },
     "input_a_follower": {
       "passes": ["debug_a_follower"],
-      "name": "Unlock (Profile A): Aggregated Follower (59B Unlock / 100B Wire)",
+      "name": "Unlock (Profile A): Aggregated Follower (64B Unlock / 105B Wire, nSequence nibble 6 != 0xA)",
       "unlocks": "prevout_a",
-      "script": "</* ScriptNum index of the sole same-scriptPubKey <-1> leader input */> // [[ leader_idx ]]"
+      "script": "</* ScriptNum index of the sole same-scriptPubKey nSequence-0xA leader input */> // [[ leader_idx ]]"
     },
-    "input_b_classical": {
-      "passes": [
-        "debug_b_classical"
-      ],
-      "name": "Unlock (Profile B): Classical Schnorr Leader (315B Unlock / 358B Wire)",
-      "script": "<-1> // Required iff ht in {0x41, 0x61} (implicitly authorizes same-scriptPubKey followers); omit for all other sighash flags\n</* secp_sig_ht (64B BCH Schnorr or DER ECDSA || ht; scriptCode = router_b) */> // [[ secp_sig_ht ]]\nparam_secp_pk // [[ secp_pk ]]\n<1> // [[ sel_classical ]]\n<router_b> // [[ leader_router ]]",
-      "unlocks": "prevout_b"
-    },
-    "input_b_escape_agg": {
-      "passes": ["debug_b_escape_agg"],
-      "name": "Unlock (Profile B): Pure-PQ Escape Leader (tx_builder, 0 OP_CHECKSIG)",
+    "input_b_hybrid": {
+      "passes": ["debug_b_hybrid"],
+      "name": "Unlock (Profile B): Hybrid Leader (cs_cds_sighash; nSequence nibble 6 == 0xA to aggregate)",
       "unlocks": "prevout_b",
-      "script": "<-1> // 0x4f opt-in aggregation marker\nfiller_push\n<spend_script_tx_builder_agg> // [[ spend_script ]]\n</* esc_sig (7,856B Pure SLH-DSA; signs spend_script || curr_txhash || LE5(curr_vout)) */> // [[ esc_sig ]]\nparam_esc_pq_pk // [[ esc_pk ]]\n<plugin_esc_pq_cds_body> // [[ esc_cds_body ]]\n<0> // [[ sel_escape ]]\n<router_b> // [[ leader_router ]]"
+      "script": "</* secp_tx_sig (64B BCH Schnorr over SHA256(mid)) */> // [[ secp_tx_sig ]]\nfiller_push\n</* compound_cds_sig: 0x40 || secp_cds_sig (64B) || slhdsa_sig (7,856B); signs SHA256(spend_script) || curr_txhash || LE5(curr_vout) */> // [[ compound_sig ]]\nparam_compound_pk // [[ compound_pk ]]\n<spend_script_cs_cds> // [[ spend_script ]]\n<1> // [[ sel_main ]]\nparam_esc_branch_hash // [[ sibling_hash = esc_bh ]]\n<verifier_body> // [[ main_cds_body ]]\n<router_b> // [[ leader_router ]]"
+    },
+    "input_b_escape_sighash": {
+      "passes": ["debug_b_escape_sighash"],
+      "name": "Unlock (Profile B): Escape Leader (sighash_builder, 0 OP_CHECKSIG)",
+      "unlocks": "prevout_b",
+      "script": "filler_push\n</* esc_sig (7,856B Pure SLH-DSA; signs SHA256(spend_script) || curr_txhash || LE5(curr_vout)) */> // [[ esc_sig ]]\nparam_esc_pq_pk // [[ esc_pk ]]\n<spend_script_sighash_builder> // [[ spend_script ]]\n<0> // [[ sel_escape ]]\nparam_main_branch_hash // [[ sibling_hash = main_bh ]]\n<plugin_esc_pq_cds_body> // [[ esc_cds_body ]]\n<router_b> // [[ leader_router ]]"
     },
     "input_b_follower": {
       "passes": ["debug_b_follower"],
-      "name": "Unlock (Profile B): Aggregated Follower (59B Unlock / 100B Wire)",
+      "name": "Unlock (Profile B): Aggregated Follower (64B Unlock / 105B Wire, nSequence nibble 6 != 0xA)",
       "unlocks": "prevout_b",
-      "script": "</* ScriptNum index of the sole same-scriptPubKey <-1> leader input */> // [[ leader_idx ]]"
+      "script": "</* ScriptNum index of the sole same-scriptPubKey nSequence-0xA leader input */> // [[ leader_idx ]]"
     },
-    "input_c_cs_cds_agg": {
-      "passes": ["debug_c_cs_cds_agg"],
-      "name": "Unlock (Profile C): Pure-PQ Leader (ephemeral cs_cds_tail, ~880+ inputs/TX)",
+    "input_c_cs_cds": {
+      "passes": ["debug_c_cs_cds"],
+      "name": "Unlock (Profile C): Pure-PQ Leader (ephemeral cs_cds_sighash; nSequence nibble 6 == 0xA to aggregate)",
       "unlocks": "prevout_c",
-      "script": "<-1> // 0x4f opt-in aggregation marker\n</* secp_tx_sig (64B ephemeral Schnorr over SHA256(mid)) */> // [[ secp_tx_sig ]]\nfiller_push\n<spend_script_cs_cds_agg> // [[ spend_script ]]\n</* pq_sig (7,856B Pure SLH-DSA; signs spend_script || curr_txhash || LE5(curr_vout)) */> // [[ pq_sig ]]\n<plugin_main_pq_cds_body> // [[ pq_cds_body ]]\n<router_c> // [[ leader_router ]]"
+      "script": "</* secp_tx_sig (64B ephemeral Schnorr over SHA256(mid)) */> // [[ secp_tx_sig ]]\nfiller_push\n</* pq_sig (7,856B Pure SLH-DSA; signs SHA256(spend_script) || curr_txhash || LE5(curr_vout)) */> // [[ pq_sig ]]\nparam_pq_pk // [[ pq_pk ]]\n<spend_script_cs_cds> // [[ spend_script ]]\n<plugin_main_pq_cds_body> // [[ pq_cds_body ]]\n<router_c> // [[ leader_router ]]"
     },
-    "input_c_tx_builder_agg": {
-      "passes": ["debug_c_tx_builder_agg"],
-      "name": "Unlock (Profile C): Pure-PQ Leader (tx_builder, 0 OP_CHECKSIG)",
+    "input_c_sighash": {
+      "passes": ["debug_c_sighash"],
+      "name": "Unlock (Profile C): Pure-PQ Leader (sighash_builder, 0 OP_CHECKSIG)",
       "unlocks": "prevout_c",
-      "script": "<-1> // 0x4f opt-in aggregation marker\nfiller_push\n<spend_script_tx_builder_agg> // [[ spend_script ]]\n</* pq_sig (7,856B Pure SLH-DSA; signs spend_script || curr_txhash || LE5(curr_vout)) */> // [[ pq_sig ]]\n<plugin_main_pq_cds_body> // [[ pq_cds_body ]]\n<router_c> // [[ leader_router ]]"
+      "script": "filler_push\n</* pq_sig (7,856B Pure SLH-DSA; signs SHA256(spend_script) || curr_txhash || LE5(curr_vout)) */> // [[ pq_sig ]]\nparam_pq_pk // [[ pq_pk ]]\n<spend_script_sighash_builder> // [[ spend_script ]]\n<plugin_main_pq_cds_body> // [[ pq_cds_body ]]\n<router_c> // [[ leader_router ]]"
     },
     "input_c_follower": {
       "passes": ["debug_c_follower"],
-      "name": "Unlock (Profile C): Aggregated Follower (59B Unlock / 100B Wire)",
+      "name": "Unlock (Profile C): Aggregated Follower (64B Unlock / 105B Wire, nSequence nibble 6 != 0xA)",
       "unlocks": "prevout_c",
-      "script": "</* ScriptNum index of the sole same-scriptPubKey <-1> leader input */> // [[ leader_idx ]]"
+      "script": "</* ScriptNum index of the sole same-scriptPubKey nSequence-0xA leader input */> // [[ leader_idx ]]"
     },
 
     "param_pq_scheme_tag_1b": {
@@ -155,7 +145,7 @@
     },
     "param_filler_size": {
       "name": "Param (Spend-Time): Filler Size F",
-      "script": "// Spend-time VM budget filler length (NOT committed in prevout_* or router_*).\n// 800B gives >3.5 sigma hash headroom for cs_cds_tail (fits all default unlocks; cap at <= 755B if pairing Profile A Hybrid with tx_builder).\n// Set F to hit L = 10,000B exact for max tx_builder opCost fan-in.\n<800>"
+      "script": "// Spend-time VM budget filler length (NOT committed in prevout_* or router_*).\n// 800B gives >3.5 sigma hash headroom for cs_cds_sighash (fits all unlocks including Profile B Hybrid + sighash_builder).\n// Set F to hit L = 10,000B exact for max sighash_builder opCost fan-in (976B A Escape, 980B B Escape, 1,021B C).\n<800>"
     },
     "filler_check": {
       "name": "Spend-Time Helper: Non-Malleable Filler Check",
@@ -165,45 +155,41 @@
       "name": "Spend-Time Helper: Non-Malleable Filler Push",
       "script": "// Comment out if filler_check is empty\n<$(<0> param_filler_size OP_NUM2BIN)> // [[ filler ]]"
     },
-    "param_compound_pk": {
-      "name": "Param (Profile A): Compound Public Key (66B)",
-      "script": "// secp_pk (33B) || 0x08 || slhdsa_pk (32B)\n</* compound pubkey (66B) */>"
-    },
-    "param_compound_pk_hash": {
-      "name": "Param (Profile A): Compound Public Key Hash (P2PKH32)",
-      "script": "<$(param_compound_pk OP_HASH256)>"
-    },
     "param_secp_pk": {
-      "name": "Param (Profile B): Classical secp256k1 Public Key (33B)",
-      "script": "// Kept hidden behind HASH256 inside router_b (never revealed on pure-SLH / Q-Day escape spends)\n</* secp_pk (33B) */>"
+      "name": "Param (Profile A): Classical secp256k1 Public Key (33B)",
+      "script": "// Kept hidden behind SHA256 inside router_a (never revealed on pure-PQ / Q-Day escape spends)\n</* secp_pk (33B) */>"
     },
     "param_secp_pk_hash": {
-      "name": "Param (Profile B): Classical secp256k1 Public Key Hash (P2PKH32)",
-      "script": "// Replace with literal 32B push for watch-only templates or pure-SLH escape vectors\n<$(param_secp_pk OP_HASH256)>"
+      "name": "Param (Profile A): Classical secp256k1 Public Key SHA256",
+      "script": "// Replace with literal 32B push for watch-only templates or pure-PQ escape vectors\n<$(param_secp_pk OP_SHA256)>"
+    },
+    "param_compound_pk": {
+      "name": "Param (Profile B): Compound Public Key (66B)",
+      "script": "// secp_pk (33B) || 0x08 || slhdsa_pk (32B)\n</* compound pubkey (66B) */>"
     },
     "param_pq_pk": {
       "name": "Param (Profile C): Pure-PQ Public Key (32B)",
-      "script": "// Embedded raw inside MASTed router_c (kept private at rest until first spend)\n</* slhdsa_pk (32B) */>"
+      "script": "// Kept hidden behind param_c_branch_hash (any key size up to 10,000B fits the fixed 62B router_c)\n</* slhdsa_pk (32B) */>"
     },
     "param_esc_pq_pk": {
       "name": "Param (Profiles A & B): Secret Escape PQ Public Key (32B)",
-      "script": "// Independent secret escape PQ pubkey (kept hidden behind HASH256 until escape spend)\n</* escape slhdsa_pk (32B) */>"
+      "script": "// Independent secret escape PQ pubkey (kept hidden behind param_esc_branch_hash until escape spend)\n</* escape slhdsa_pk (32B) */>"
     },
-    "param_esc_pk_hash": {
-      "name": "Param (Profiles A & B): Escape Public Key Hash (P2PKH32)",
-      "script": "// Replace with literal 32B push for watch-only templates or normal spend vectors\n<$(param_esc_pq_pk OP_HASH256)>"
+    "param_main_branch_hash": {
+      "name": "Param (Profile B): Main Branch Leaf Hash — SHA256(SHA256(verifier_body) || SHA256(compound_pk))",
+      "script": "// Replace with literal 32B push for watch-only templates or escape-only vectors\n<$(<verifier_body> OP_SHA256 param_compound_pk OP_SHA256 OP_CAT OP_SHA256)>"
     },
-    "param_main_cds_hash": {
-      "name": "Param (Profile A): Hybrid CDS Verifier SHA256",
-      "script": "<$(<verifier_body> OP_SHA256)>"
+    "param_esc_branch_hash": {
+      "name": "Param (Profiles A & B): Escape Branch Leaf Hash — SHA256(SHA256(esc_cds_body) || SHA256(esc_pk))",
+      "script": "// Replace with literal 32B push for watch-only templates or normal spend vectors\n<$(<plugin_esc_pq_cds_body> OP_SHA256 param_esc_pq_pk OP_SHA256 OP_CAT OP_SHA256)>"
     },
-    "param_esc_cds_hash": {
-      "name": "Param (Profiles A & B): Escape PQ CDS Verifier SHA256",
-      "script": "<$(<plugin_esc_pq_cds_body> OP_SHA256)>"
+    "param_b_root": {
+      "name": "Param (Profile B): 2-Leaf Merkle Root — SHA256(main_bh || esc_bh)",
+      "script": "<$(param_main_branch_hash param_esc_branch_hash OP_CAT OP_SHA256)>"
     },
-    "param_pq_cds_hash": {
-      "name": "Param (Profile C): Pure-PQ CDS Verifier SHA256",
-      "script": "<$(<plugin_main_pq_cds_body> OP_SHA256)>"
+    "param_c_branch_hash": {
+      "name": "Param (Profile C): Single-Leg Branch Hash — SHA256(SHA256(pq_cds_body) || SHA256(pq_pk))",
+      "script": "<$(<plugin_main_pq_cds_body> OP_SHA256 param_pq_pk OP_SHA256 OP_CAT OP_SHA256)>"
     },
     "param_router_a_hash": {
       "name": "Param (Profile A): router_a SHA256",
@@ -220,11 +206,11 @@
 
     "plugin_main_pq_cds_body": {
       "name": "Plug-in: Main PQ CheckDataSig Body (3 -> 1)",
-      "script": "// Must be (3 -> 1) strict-NULLFAIL [pq_sig, raw_msg, pq_pk] -> [valid], validate pq_sig/pq_pk lengths,\n// restore altstack, and avoid 1-byte Fn IDs <1>..<7> (use a multi-byte namespace such as 'SLH' || byte).\nslhdsa_cds_body"
+      "script": "// Must be (3 -> 1) strict-NULLFAIL [pq_sig, raw_msg, pq_pk] -> [valid], validate pq_sig/pq_pk lengths,\n// restore altstack, and avoid reserved Fn IDs <0>..<5> (use a multi-byte namespace such as 'SLH' || byte).\nslhdsa_cds_body"
     },
     "plugin_esc_pq_cds_body": {
       "name": "Plug-in: Escape PQ CheckDataSig Body (3 -> 1)",
-      "script": "// Same as main or an independent PQ family (e.g. LMS, FN-DSA-512); avoid Fn IDs <1>..<7>.\nslhdsa_cds_body"
+      "script": "// Same as main or an independent PQ family (e.g. LMS, FN-DSA-512); avoid Fn IDs <0>..<5>.\nslhdsa_cds_body"
     },
     "verifier_body": {
       "name": "Module: Hybrid CDS Verifier Body (655B, 3 -> 1, 1-Shot, Raw Msg)",
@@ -247,9 +233,9 @@
       "name": "SHA256-S16: Fn <5> Token Output Prefix (30B)",
       "script": "// Input: [j, cat], Alt: [..., out_len]; Output: [j, val8 || 0x01 || tamt8 || pad33(cat) || sha256(comm)]\n<0x00> OP_CAT <33> OP_SPLIT OP_DROP\nOP_OVER OP_OUTPUTVALUE <8> OP_NUM2BIN <0x01> OP_CAT\n<2> OP_PICK OP_OUTPUTTOKENAMOUNT <8> OP_NUM2BIN OP_CAT\nOP_SWAP OP_CAT\nOP_OVER OP_OUTPUTTOKENCOMMITMENT OP_SHA256 OP_CAT\nOP_FROMALTSTACK <73> OP_ADD OP_TOALTSTACK"
     },
-    "tx_builder": {
-      "name": "Module: Zero-OP_CHECKSIG Full-TX Commitment Builder (316B, 'HYB-AGG\\x01', <64B Guard)",
-      "script": "// Pure (1 -> 1) 1-shot commitment: [tx_flags (1B: 0x00 | 0x01)] -> [hyb_agg_digest (32B)].\n// Registers internal 1-byte Fn IDs <3> (s16_flush), <4> (tok_in_prefix), <5> (tok_out_prefix); restores altstack.\n// Uses 3 split SHA256-S16 streams: flush whenever len(state) > 1,014 as SHA256(state[0..1014] || 0x00) || state[1014..];\n// finalize as SHA256(state || LE8(payload_len) || 0x01) where payload_len excludes the 32B IV.\n// Sole-leader guard (tx_flags == 0x01): enforces len(OP_INPUTBYTECODE(i)) < 64 on all other same-scriptPubKey inputs\n// (every v4.1 follower is 59B..63B; every v4.1 leader across Profiles A/B/C is >= 314B).\n// Integer encodings: LE4 = OP_NUM2BIN(x, 4) (tx-local counts/indices), LE5 = OP_NUM2BIN(x, 5) (32-bit wire fields;\n// BCH sign-magnitude LE, identical to unsigned 5B LE for [0, 2^32 - 1] and LE4(|nVersion|) || 0x80 for negative int32 nVersion), LE8 = OP_NUM2BIN(x, 8).\n// CashTokens introspection rule: signer splits any intended FT + empty-commitment immutable NFT across separate outputs, and for any category C with an FT-only output refuses txs with genesis(C), any input minting NFT of C, I_in('') > I_out(''), or spare mutable-NFT capacity (M_in - M_out > sum_X max(0, I_out(X) - I_in(X)), or conservatively M_in > M_out).\n//\n// 0. Register rare-path helpers & validate 1-byte tx_flags in {0x00, 0x01}\n<s16_flush> <3> OP_DEFINE\n<tok_in_prefix> <4> OP_DEFINE\n<tok_out_prefix> <5> OP_DEFINE\nOP_DUP <0xfe> OP_AND <0x00> OP_EQUALVERIFY\nOP_DUP OP_IF\n  OP_INPUTINDEX OP_UTXOBYTECODE\n  OP_DUP OP_SHA256\nOP_ELSE\n  <0x6a> <0> // Provably unspendable OP_RETURN never matches any UTXO lockingBytecode\nOP_ENDIF // [[ tx_flags, guard_bc, guard_bc_hash ]]\n\n// 1+2. Single-loop Input wire stream (IV_in = LE32(1)) & Prevout stream (IV_prevout = LE32(2))\nOP_TXINPUTCOUNT <41> OP_MUL OP_TOALTSTACK // Alt: [..., prev_len = inCnt * 41]\n<1> <32> OP_NUM2BIN OP_TOALTSTACK // Alt: [..., prev_len, in_state = IV_in]\n<2> <32> OP_NUM2BIN // [[ tx_flags, guard_bc, guard_bc_hash, prev_state = IV_prevout ]]\nOP_TXINPUTCOUNT // [[ ..., prev_state, i ]]\nOP_BEGIN\n  OP_1SUB\n\n  // Stream 1: 42B wire input -> exact SHA256-S16\n  OP_DUP OP_OUTPOINTTXHASH\n  OP_OVER OP_OUTPOINTINDEX <5> OP_NUM2BIN OP_CAT\n  OP_OVER OP_INPUTSEQUENCENUMBER <5> OP_NUM2BIN OP_CAT\n  OP_FROMALTSTACK OP_SWAP OP_CAT\n  OP_SIZE <1014> OP_GREATERTHAN OP_IF <3> OP_INVOKE OP_ENDIF\n  OP_TOALTSTACK\n\n  // Stream 2: 41B BCH-only or 114B token-bearing prevout + <64B single-leader uniqueness guard\n  OP_DUP OP_UTXOTOKENCATEGORY OP_SIZE OP_IF\n    <4> OP_INVOKE\n  OP_ELSE\n    OP_DROP OP_DUP OP_UTXOVALUE <9> OP_NUM2BIN // LE8(val) || 0x00\n  OP_ENDIF\n  OP_OVER OP_UTXOBYTECODE // [[ ..., guard_bc(5), guard_bc_hash(4), prev_state(3), i(2), buf(1), bc(0) ]]\n  OP_DUP <6> OP_PICK OP_EQUAL OP_IF\n    // tx_flags == 0x01 && same scriptPubKey: enforce len(scriptSig) < 64 on other inputs & reuse guard_bc_hash\n    OP_DROP // [[ ..., guard_bc_hash(3), prev_state(2), i(1), buf(0) ]]\n    OP_OVER OP_INPUTINDEX OP_NUMNOTEQUAL OP_IF\n      OP_OVER OP_INPUTBYTECODE OP_SIZE OP_NIP <64> OP_LESSTHAN OP_VERIFY\n    OP_ENDIF\n    <3> OP_PICK // [[ ..., buf, guard_bc_hash ]]\n  OP_ELSE\n    OP_SHA256 // [[ ..., buf, sha256(bc) ]]\n  OP_ENDIF\n  OP_CAT // [[ ..., prev_state, i, prev_rec ]]\n\n  OP_ROT OP_SWAP OP_CAT // [[ ..., i, prev_state || prev_rec ]]\n  OP_SIZE <1014> OP_GREATERTHAN OP_IF <3> OP_INVOKE OP_ENDIF\n  OP_SWAP OP_IFDUP OP_NOT\nOP_UNTIL\n\n// Finalize Stream 1 (in_hash) and Stream 2 (prevout_hash)\nOP_NIP OP_NIP // [[ tx_flags, prev_state ]]\nOP_FROMALTSTACK // [[ tx_flags, prev_state, in_state ]]\nOP_TXINPUTCOUNT <42> OP_MUL <8> OP_NUM2BIN OP_CAT <0x01> OP_CAT OP_SHA256 // [[ tx_flags, prev_state, in_hash ]]\nOP_SWAP\nOP_FROMALTSTACK <8> OP_NUM2BIN OP_CAT <0x01> OP_CAT OP_SHA256 // [[ tx_flags, in_hash, prevout_hash ]]\nOP_CAT // [[ tx_flags, in_hash || prevout_hash ]]\n\n// 3. Output stream (IV_out = LE32(3); j = outCnt - 1 down to 0)\nOP_TXOUTPUTCOUNT <41> OP_MUL OP_TOALTSTACK // Alt: [..., out_len = outCnt * 41]\n<3> <32> OP_NUM2BIN // [[ tx_flags, in_prev_64B, out_state = IV_out ]]\nOP_TXOUTPUTCOUNT // [[ ..., out_state, j ]]\nOP_BEGIN\n  OP_1SUB\n  OP_DUP OP_OUTPUTTOKENCATEGORY OP_SIZE OP_IF\n    <5> OP_INVOKE\n  OP_ELSE\n    OP_DROP OP_DUP OP_OUTPUTVALUE <9> OP_NUM2BIN // LE8(val) || 0x00\n  OP_ENDIF\n  OP_OVER OP_OUTPUTBYTECODE OP_SHA256 OP_CAT // [[ ..., out_state, j, out_rec ]]\n  OP_ROT OP_SWAP OP_CAT // [[ ..., j, out_state || out_rec ]]\n  OP_SIZE <1014> OP_GREATERTHAN OP_IF <3> OP_INVOKE OP_ENDIF\n  OP_SWAP OP_IFDUP OP_NOT\nOP_UNTIL\nOP_FROMALTSTACK <8> OP_NUM2BIN OP_CAT <0x01> OP_CAT OP_SHA256 // [[ tx_flags, in_prev_64B, out_hash ]]\n\n// 4. Final digest (164B): SHA256('HYB-AGG\\x01' || tx_flags || LE5(ver) || LE5(locktime) || LE4(inIdx) || LE4(inCnt) || LE4(outCnt) || curr_txhash || LE5(curr_vout) || in_hash || prevout_hash || out_hash)\nOP_CAT // [[ tx_flags, hashes_96B ]]\nOP_SWAP // [[ hashes_96B, tx_flags ]]\n<0x4859422d41474701> OP_SWAP OP_CAT // 'HYB-AGG\\x01' || tx_flags\nOP_TXVERSION <5> OP_NUM2BIN OP_CAT\nOP_TXLOCKTIME <5> OP_NUM2BIN OP_CAT\nOP_INPUTINDEX <4> OP_NUM2BIN OP_CAT\nOP_TXINPUTCOUNT <4> OP_NUM2BIN OP_CAT\nOP_TXOUTPUTCOUNT <4> OP_NUM2BIN OP_CAT\nOP_INPUTINDEX OP_OUTPOINTTXHASH OP_CAT\nOP_INPUTINDEX OP_OUTPOINTINDEX <5> OP_NUM2BIN OP_CAT\nOP_SWAP OP_CAT\nOP_SHA256 // [[ hyb_agg_digest ]]"
+    "sighash_builder": {
+      "name": "Module: Zero-OP_CHECKSIG Full-TX Sighash Builder (299B, 'PQV-SH\\x05\\x00', <80B Guard)",
+      "script": "// Pure (0 -> 1) 1-shot commitment: [] -> [sighash_digest (32B)].\n// Registers internal Fn IDs <3> (s16_flush), <4> (tok_in_prefix), <5> (tok_out_prefix); restores altstack.\n// Uses 3 split SHA256-S16 streams: flush whenever len(state) > 1,014 as SHA256(state[0..1014] || 0x00) || state[1014..];\n// finalize as SHA256(state || LE8(payload_len) || 0x01) where payload_len excludes the 32B IV.\n// Always-on sole-leader guard: enforces len(OP_INPUTBYTECODE(i)) < 80 on all other same-scriptPubKey inputs\n// (every v5.0 follower is 64B..68B; every v5.0 leader across Profiles A/B/C/MS is >= 271B).\n// Integer encodings: LE4 = OP_NUM2BIN(x, 4) (tx-local counts/indices), LE5 = OP_NUM2BIN(x, 5) (32-bit wire fields;\n// BCH sign-magnitude LE, identical to unsigned 5B LE for [0, 2^32 - 1] and LE4(|nVersion|) || 0x80 for negative int32 nVersion), LE8 = OP_NUM2BIN(x, 8).\n// CashTokens introspection rule: signer splits any intended FT + empty-commitment immutable NFT across separate outputs, and for any category C with an FT-only output refuses txs with genesis(C), any input minting NFT of C, I_in('') > I_out(''), or spare mutable-NFT capacity (M_in - M_out > sum_X max(0, I_out(X) - I_in(X)), or conservatively M_in > M_out).\n//\n// 0. Register rare-path helpers & precompute guard_bc and guard_bc_hash\n<s16_flush> <3> OP_DEFINE\n<tok_in_prefix> <4> OP_DEFINE\n<tok_out_prefix> <5> OP_DEFINE\nOP_INPUTINDEX OP_UTXOBYTECODE\nOP_DUP OP_SHA256 // [[ guard_bc, guard_bc_hash ]]\n\n// 1+2. Single-loop Input wire stream (IV_in = LE32(1)) & Prevout stream (IV_prevout = LE32(2))\nOP_TXINPUTCOUNT <41> OP_MUL OP_TOALTSTACK // Alt: [..., prev_len = inCnt * 41]\n<1> <32> OP_NUM2BIN OP_TOALTSTACK // Alt: [..., prev_len, in_state = IV_in]\n<2> <32> OP_NUM2BIN // [[ guard_bc, guard_bc_hash, prev_state = IV_prevout ]]\nOP_TXINPUTCOUNT // [[ ..., prev_state, i ]]\nOP_BEGIN\n  OP_1SUB\n\n  // Stream 1: 42B wire input -> exact SHA256-S16\n  OP_DUP OP_OUTPOINTTXHASH\n  OP_OVER OP_OUTPOINTINDEX <5> OP_NUM2BIN OP_CAT\n  OP_OVER OP_INPUTSEQUENCENUMBER <5> OP_NUM2BIN OP_CAT\n  OP_FROMALTSTACK OP_SWAP OP_CAT\n  OP_SIZE <1014> OP_GREATERTHAN OP_IF <3> OP_INVOKE OP_ENDIF\n  OP_TOALTSTACK\n\n  // Stream 2: 41B BCH-only or 114B token-bearing prevout + <80B single-leader uniqueness guard\n  OP_DUP OP_UTXOTOKENCATEGORY OP_SIZE OP_IF\n    <4> OP_INVOKE\n  OP_ELSE\n    OP_DROP OP_DUP OP_UTXOVALUE <9> OP_NUM2BIN // LE8(val) || 0x00\n  OP_ENDIF\n  OP_OVER OP_UTXOBYTECODE // [[ guard_bc(5), guard_bc_hash(4), prev_state(3), i(2), buf(1), bc(0) ]]\n  OP_DUP <6> OP_PICK OP_EQUAL OP_IF\n    // Same scriptPubKey: enforce len(scriptSig) < 80 on other inputs & reuse guard_bc_hash\n    OP_DROP // [[ guard_bc(4), guard_bc_hash(3), prev_state(2), i(1), buf(0) ]]\n    OP_OVER OP_INPUTINDEX OP_NUMNOTEQUAL OP_IF\n      OP_OVER OP_INPUTBYTECODE OP_SIZE OP_NIP <80> OP_LESSTHAN OP_VERIFY\n    OP_ENDIF\n    <3> OP_PICK // [[ ..., buf, guard_bc_hash ]]\n  OP_ELSE\n    OP_SHA256 // [[ ..., buf, sha256(bc) ]]\n  OP_ENDIF\n  OP_CAT // [[ ..., prev_state, i, prev_rec ]]\n\n  OP_ROT OP_SWAP OP_CAT // [[ ..., i, prev_state || prev_rec ]]\n  OP_SIZE <1014> OP_GREATERTHAN OP_IF <3> OP_INVOKE OP_ENDIF\n  OP_SWAP OP_IFDUP OP_NOT\nOP_UNTIL\n\n// Finalize Stream 1 (in_hash) and Stream 2 (prevout_hash)\nOP_NIP OP_NIP // [[ prev_state ]]\nOP_FROMALTSTACK // [[ prev_state, in_state ]]\nOP_TXINPUTCOUNT <42> OP_MUL <8> OP_NUM2BIN OP_CAT <0x01> OP_CAT OP_SHA256 // [[ prev_state, in_hash ]]\nOP_SWAP\nOP_FROMALTSTACK <8> OP_NUM2BIN OP_CAT <0x01> OP_CAT OP_SHA256 // [[ in_hash, prevout_hash ]]\nOP_CAT // [[ in_hash || prevout_hash ]]\n\n// 3. Output stream (IV_out = LE32(3); j = outCnt - 1 down to 0)\nOP_TXOUTPUTCOUNT <41> OP_MUL OP_TOALTSTACK // Alt: [..., out_len = outCnt * 41]\n<3> <32> OP_NUM2BIN // [[ in_prev_64B, out_state = IV_out ]]\nOP_TXOUTPUTCOUNT // [[ ..., out_state, j ]]\nOP_BEGIN\n  OP_1SUB\n  OP_DUP OP_OUTPUTTOKENCATEGORY OP_SIZE OP_IF\n    <5> OP_INVOKE\n  OP_ELSE\n    OP_DROP OP_DUP OP_OUTPUTVALUE <9> OP_NUM2BIN // LE8(val) || 0x00\n  OP_ENDIF\n  OP_OVER OP_OUTPUTBYTECODE OP_SHA256 OP_CAT // [[ ..., out_state, j, out_rec ]]\n  OP_ROT OP_SWAP OP_CAT // [[ ..., j, out_state || out_rec ]]\n  OP_SIZE <1014> OP_GREATERTHAN OP_IF <3> OP_INVOKE OP_ENDIF\n  OP_SWAP OP_IFDUP OP_NOT\nOP_UNTIL\nOP_FROMALTSTACK <8> OP_NUM2BIN OP_CAT <0x01> OP_CAT OP_SHA256 // [[ in_prev_64B, out_hash ]]\n\n// 4. Final digest (163B): SHA256('PQV-SH\\x05\\x00' || LE5(ver) || LE5(locktime) || LE4(inIdx) || LE4(inCnt) || LE4(outCnt) || curr_txhash || LE5(curr_vout) || in_hash || prevout_hash || out_hash)\nOP_CAT // [[ hashes_96B ]]\n<0x5051562d53480500> // 'PQV-SH\\x05\\x00'\nOP_TXVERSION <5> OP_NUM2BIN OP_CAT\nOP_TXLOCKTIME <5> OP_NUM2BIN OP_CAT\nOP_INPUTINDEX <4> OP_NUM2BIN OP_CAT\nOP_TXINPUTCOUNT <4> OP_NUM2BIN OP_CAT\nOP_TXOUTPUTCOUNT <4> OP_NUM2BIN OP_CAT\nOP_INPUTINDEX OP_OUTPOINTTXHASH OP_CAT\nOP_INPUTINDEX OP_OUTPOINTINDEX <5> OP_NUM2BIN OP_CAT\nOP_SWAP OP_CAT\nOP_SHA256 // [[ sighash_digest ]]"
     },
 
     "slhdsa_cds_body": {
