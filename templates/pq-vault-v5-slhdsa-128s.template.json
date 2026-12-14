@@ -94,7 +94,7 @@
       "passes": ["debug_a_escape_sighash"],
       "name": "Unlock (Profile A): Pure-PQ Escape Leader (sighash_builder, 0 OP_CHECKSIG)",
       "unlocks": "prevout_a",
-      "script": "filler_push\n</* esc_sig (7,856B Pure SLH-DSA; signs SHA256(spend_script) || curr_txhash || LE5(curr_vout)) */> // [[ esc_sig ]]\nparam_esc_pq_pk // [[ esc_pk ]]\n<spend_script_sighash_builder> // [[ spend_script ]]\n<plugin_esc_pq_cds_body> // [[ esc_cds_body ]]\n<0> // [[ sel_escape ]]\n<router_a> // [[ leader_router ]]"
+      "script": "// For Mode 1 O(1) fan-in (~855-860 inputs/TX), prepend ephemeral secp_tx_sig and swap in <spend_script_cs_cds>.\nfiller_push\n</* esc_sig (7,856B Pure SLH-DSA; signs SHA256(spend_script) || curr_txhash || LE5(curr_vout)) */> // [[ esc_sig ]]\nparam_esc_pq_pk // [[ esc_pk ]]\n<spend_script_sighash_builder> // [[ spend_script ]]\n<plugin_esc_pq_cds_body> // [[ esc_cds_body ]]\n<0> // [[ sel_escape ]]\n<router_a> // [[ leader_router ]]"
     },
     "input_a_follower": {
       "passes": ["debug_a_follower"],
@@ -106,13 +106,13 @@
       "passes": ["debug_b_hybrid"],
       "name": "Unlock (Profile B): Hybrid Leader (cs_cds_sighash; nSequence nibble 6 == 0xA to aggregate)",
       "unlocks": "prevout_b",
-      "script": "</* secp_tx_sig (64B BCH Schnorr over SHA256(mid)) */> // [[ secp_tx_sig ]]\nfiller_push\n</* compound_cds_sig: 0x40 || secp_cds_sig (64B) || slhdsa_sig (7,856B); signs SHA256(spend_script) || curr_txhash || LE5(curr_vout) */> // [[ compound_sig ]]\nparam_compound_pk // [[ compound_pk ]]\n<spend_script_cs_cds> // [[ spend_script ]]\n<1> // [[ sel_main ]]\nparam_esc_branch_hash // [[ sibling_hash = esc_bh ]]\n<hybrid_cds> // [[ main_cds_body ]]\n<router_b> // [[ leader_router ]]"
+      "script": "// For Mode 2 (0 OP_CHECKSIG), omit secp_tx_sig and swap in <spend_script_sighash_builder> (cap F <= 916).\n</* secp_tx_sig (64B BCH Schnorr over SHA256(mid)) */> // [[ secp_tx_sig ]]\nfiller_push\n</* compound_cds_sig: 0x40 || secp_cds_sig (64B) || slhdsa_sig (7,856B); signs SHA256(spend_script) || curr_txhash || LE5(curr_vout) */> // [[ compound_sig ]]\nparam_compound_pk // [[ compound_pk ]]\n<spend_script_cs_cds> // [[ spend_script ]]\n<1> // [[ sel_main ]]\nparam_esc_branch_hash // [[ sibling_hash = esc_bh ]]\n<hybrid_cds> // [[ main_cds_body ]]\n<router_b> // [[ leader_router ]]"
     },
     "input_b_escape_sighash": {
       "passes": ["debug_b_escape_sighash"],
       "name": "Unlock (Profile B): Escape Leader (sighash_builder, 0 OP_CHECKSIG)",
       "unlocks": "prevout_b",
-      "script": "filler_push\n</* esc_sig (7,856B Pure SLH-DSA; signs SHA256(spend_script) || curr_txhash || LE5(curr_vout)) */> // [[ esc_sig ]]\nparam_esc_pq_pk // [[ esc_pk ]]\n<spend_script_sighash_builder> // [[ spend_script ]]\n<0> // [[ sel_escape ]]\nparam_main_branch_hash // [[ sibling_hash = main_bh ]]\n<plugin_esc_pq_cds_body> // [[ esc_cds_body ]]\n<router_b> // [[ leader_router ]]"
+      "script": "// For Mode 1 O(1) fan-in (~855-860 inputs/TX), prepend ephemeral secp_tx_sig and swap in <spend_script_cs_cds>.\nfiller_push\n</* esc_sig (7,856B Pure SLH-DSA; signs SHA256(spend_script) || curr_txhash || LE5(curr_vout)) */> // [[ esc_sig ]]\nparam_esc_pq_pk // [[ esc_pk ]]\n<spend_script_sighash_builder> // [[ spend_script ]]\n<0> // [[ sel_escape ]]\nparam_main_branch_hash // [[ sibling_hash = main_bh ]]\n<plugin_esc_pq_cds_body> // [[ esc_cds_body ]]\n<router_b> // [[ leader_router ]]"
     },
     "input_b_follower": {
       "passes": ["debug_b_follower"],

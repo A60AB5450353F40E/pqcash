@@ -253,7 +253,7 @@ SHA256(
 
 *(Mode 1 `cs_cds_sighash` has no such caveat because native `SIGHASH_UTXOS` commits to raw serialized token prefixes.)*
 
-#### Clean Wallet Upgrade Path (`OP_SIGHASH` & Overloaded `OP_CHECKDATASIG`)
+### Clean Wallet Upgrade Path (`OP_SIGHASH` & Overloaded `OP_CHECKDATASIG`)
 
 The 3-layer separation provides a direct, non-disruptive upgrade path as future Bitcoin Cash protocol upgrades activate—preserving the exact same wallet custody model, aggregation semantics, and `105B`-wire followers while shrinking contract and witness sizes dramatically:
 
@@ -420,17 +420,17 @@ Because `prevout_*` does not execute `OP_CHECKSIG` at top level, v5.0 uses a DSP
 - **Profile A Classical leader proof (`sel = <1>`):** Verify `OP_SHA256(secp_pk) == param_secp_pk_hash` inside `router_a` and check the `OP_CHECKSIG` signature with `scriptCode = router_a` (paired with either a second `sel = <1>` BIP143 pushdata proof or a conflicting `sel = <0>` Escape branch-CDS proof).
 - **Profile A Classical O(N) follower proof (`sel = <1>`, `curr_outpoint != U`):**
     1. Verify disputed outpoint `U`'s locking bytecode matches the `P2SH32`/`P2SH20` lock of `prevout_a` and `SHA256(secp_pk) == param_secp_pk_hash` inside `router_a`.
-    2. Supply all `inCnt` 36-byte BIP143 outpoints (`hashPrevouts`, confirming `curr_outpoint` at `leader_idx` and `U` at `k != leader_idx`) and the leader's `curr.nSequence` (verifying `(curr.nSequence >> 24) & 0x0f == 0x0a`), with opaque `hashUtxos` (present iff `ht == 0x61`, `0B` if `ht == 0x41`), `hashSequence` (safe to leave opaque because the owner's `SIGHASH_ALL` signature binds same-`scriptPubKey` `U` regardless of `U`'s sequence nibble), and `hashOutputs`.
+    2. Supply `nVersion`, `curr_value`, `nLockTime`, all `inCnt` 36-byte BIP143 outpoints (`hashPrevouts`, confirming `curr_outpoint` at `leader_idx` and `U` at `k != leader_idx`), and the leader's `curr.nSequence` (verifying `(curr.nSequence >> 24) & 0x0f == 0x0a`), with opaque `hashUtxos` (present iff `ht == 0x61`, `0B` if `ht == 0x41`), `hashSequence` (safe to leave opaque because the owner's `SIGHASH_ALL` signature binds same-`scriptPubKey` `U` regardless of `U`'s sequence nibble), and `hashOutputs`.
     3. Verify `secp_sig_ht` (`ht in {0x41, 0x61}`) over the reconstructed BIP143 preimage with `scriptCode = router_a`.
 - **Mode 1 (`cs_cds_sighash`) O(N) follower proof (`curr_outpoint != U`):**
     1. Verify disputed outpoint `U`'s locking bytecode matches the `P2SH32`/`P2SH20` lock of `prevout_*`.
     2. Verify the leader's full branch-CDS authentication over `SHA256(spend_script) || curr_outpoint_37B` and confirm `spend_script` matches canonical `spend_script_cs_cds` with `ht in {0x41, 0x61}`.
-    3. Supply all `inCnt` 36-byte BIP143 outpoints (`hashPrevouts`, confirming `curr_outpoint` at `leader_idx` and `U` at `k != leader_idx`) and the leader's `curr.nSequence` (verifying `(curr.nSequence >> 24) & 0x0f == 0x0a`), with opaque `hashUtxos` (included iff `ht == 0x61`, `0B` if `ht == 0x41`), `hashSequence` (safe to leave opaque as above), and `hashOutputs`, and verify `SHA256(preimage) == mid` with `scriptCode = cs_cds_sighash` (`12B`).
+    3. Supply `nVersion`, `curr_value`, `nLockTime`, all `inCnt` 36-byte BIP143 outpoints (`hashPrevouts`, confirming `curr_outpoint` at `leader_idx` and `U` at `k != leader_idx`), and the leader's `curr.nSequence` (verifying `(curr.nSequence >> 24) & 0x0f == 0x0a`), with opaque `hashUtxos` (included iff `ht == 0x61`, `0B` if `ht == 0x41`), `hashSequence` (safe to leave opaque as above), and `hashOutputs`, and verify `SHA256(preimage) == mid` with `scriptCode = cs_cds_sighash` (`12B`).
 - **Mode 2 (`sighash_builder`, `'PQV-SH\x05\x00'`) O(N) follower proof (`curr_outpoint != U`):**
     1. Verify `U`'s locking bytecode matches `prevout_*` (blocking unrelated CoinJoin co-participants from being cited).
     2. Verify the leader's full branch-CDS authentication over `SHA256(spend_script) || curr_outpoint_37B` and confirm `spend_script` matches canonical `spend_script_sighash_builder` (`filler_check || sighash_builder || <sighash_digest> OP_EQUALVERIFY`).
     3. Check header bounds (`1 <= inCnt < 2^31`, `1 <= outCnt < 2^31`, `0 <= inIdx < inCnt`).
-    4. Supply all `inCnt` 42-byte Stream 1 records (keeping `prevout_hash` and `out_hash` opaque), reconstruct `in_hash` in reverse order via `SHA256-S16` (`IV = LE32(1)`), verify `SHA256('PQV-SH\x05\x00' || ...) == sighash_digest`, verify record `inIdx` equals `curr_outpoint` and has `(seq >> 24) & 0x0f == 0x0a`, and verify `U` appears at index `k != inIdx` with `(seq_k >> 24) & 0x0f != 0x0a`.
+    4. Supply all `inCnt` 42-byte Stream 1 records (keeping `prevout_hash` and `out_hash` opaque), reconstruct `in_hash` in reverse order via `SHA256-S16` (`IV = LE32(1)`), verify `SHA256('PQV-SH\x05\x00' || ...) == sighash_digest`, verify record `inIdx` equals `curr_outpoint` and has `(seq >> 24) & 0x0f == 0x0a`, and verify `U` appears at index `k != inIdx` with `(seq_k >> 24) & 0x0f != 0x0a` (identifying `U` as a follower; any `U` spending as a `0xA` leader uses the cheaper O(1) leader proof directly).
 
 ### Limitations
 

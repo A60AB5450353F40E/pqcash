@@ -131,7 +131,7 @@ const modules = Object.fromEntries(
       {
         len: bytes.length,
         sha256,
-        ok: bytes.length === exp.len && exp.sha256 !== null && sha256 === exp.sha256,
+        ok: bytes.length === exp.len && sha256 === exp.sha256,
       },
     ];
   }),

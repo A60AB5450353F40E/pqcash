@@ -60,7 +60,7 @@ const modules = Object.fromEntries(
       {
         len: bytes.length,
         sha256,
-        ok: bytes.length === exp.len && exp.sha256 !== null && sha256 === exp.sha256,
+        ok: bytes.length === exp.len && sha256 === exp.sha256,
       },
     ];
   }),
@@ -69,16 +69,13 @@ const modules = Object.fromEntries(
 const structure = {
   p2shType: ['p2sh32', 'p2sh20'].includes(raw.scripts.prevout_ms.lockingType),
   exactV5Shell:
-    SHELL_SUFFIX_HEX !== null &&
     redeem.length === 62 &&
     hex(redeem.slice(0, 6)) === SHELL_PREFIX_HEX &&
     actualSuffixHex === SHELL_SUFFIX_HEX,
   shellPatternFingerprintOk:
-    V5_SHELL_PATTERN_FINGERPRINT !== null &&
     shellFp.fingerprint === V5_SHELL_PATTERN_FINGERPRINT,
   routerLen135: router.length === 135,
   routerPatternFingerprintOk:
-    ROUTER_MS_PATTERN_FINGERPRINT !== null &&
     routerFp.fingerprint === ROUTER_MS_PATTERN_FINGERPRINT,
 };
 
