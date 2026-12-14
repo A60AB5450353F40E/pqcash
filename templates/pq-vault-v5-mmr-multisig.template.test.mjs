@@ -369,7 +369,7 @@ const evalMetrics = (tx, sourceOutputs, inputIndex) => {
   verifyAll(txW, srcW, 'weighted 3-of-5');
 }
 
-// 2. Generalized ms_witness_pin (35B): single-vault anti-malleation & sequential 2-vault composability
+// 2. Generalized ms_witness_pin (31B): single-vault anti-malleation & sequential 2-vault composability
 {
   const p0 = makePinningSigner(400, 1);
   const p1 = makePinningSigner(401, 1);
@@ -432,6 +432,21 @@ const evalMetrics = (tx, sourceOutputs, inputIndex) => {
     true,
     'ms_witness_pin must reject mutated leader scriptSig',
   );
+
+  for (const [badSibling, label] of [
+    [new Uint8Array(0), '0B sibling scriptSig'],
+    [new Uint8Array(128).fill(0x51), '128B sibling scriptSig'],
+  ]) {
+    assert.notEqual(
+      vm.verify({
+        inputIndex: 2,
+        sourceOutputs: src,
+        transaction: makePinTx(badSibling, leaderUnlock),
+      }),
+      true,
+      `ms_witness_pin must reject ${label}`,
+    );
+  }
 
   const q0 = makePinningSigner(500, 2);
   const q1 = makePinningSigner(501, 2);
@@ -604,6 +619,24 @@ const evalMetrics = (tx, sourceOutputs, inputIndex) => {
   fail(ms.unlockLeader([{ leafIdx: 0, sibIdx: 2 }, { leafIdx: 2, sibIdx: 2 }]), 'wrong sib_idx');
   fail(ms.unlockLeader([{ leafIdx: 0, sibIdx: 1, proofOverride: new Uint8Array() }, { leafIdx: 2, sibIdx: 2 }]), 'truncated proof');
   fail(ms.unlockLeader([{ leafIdx: 0, sibIdx: 1, proofOverride: concat(ms.mmr.prove(0), Uint8Array.of(0)) }, { leafIdx: 2, sibIdx: 2 }]), 'trailing proof byte');
+  fail(ms.unlockLeader([{ leafIdx: 0, sibIdx: 1 }]), 'M - 1 triplets (entry depth too shallow)');
+  fail(ms.unlockLeader([{ leafIdx: 0, sibIdx: 1 }, { leafIdx: 1, sibIdx: 1 }, { leafIdx: 2, sibIdx: 2 }]), 'M + 1 triplets (entry depth too deep)');
+  {
+    const mutBlob = Uint8Array.from(ms.mmr.mmrBlob);
+    mutBlob[mutBlob.length - 1] ^= 0x01;
+    const badBlobUnlock = concat(
+      pushNum(2),
+      pushBytes(ms.mmr.prove(2)),
+      pushNum(2),
+      pushNum(1),
+      pushBytes(ms.mmr.prove(0)),
+      pushNum(0),
+      pushBytes(mutBlob),
+      pushBytes(ms.router),
+      pushBytes(ms.redeem),
+    );
+    fail(badBlobUnlock, 'mutated mmr_blob');
+  }
 
   // Follower must fail if leader lacks nSequence nibble 6 == 0xA
   const txNoAgg = {

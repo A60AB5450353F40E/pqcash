@@ -22,9 +22,8 @@ const ROUTER_MS_PATTERN_FINGERPRINT =
 
 const PINNED = {
   ms_witness_pin: {
-    len: 35,
-    sha256:
-      '0x4dd4a108340052ae70ba9776c074d76ebc0d697def645cd5cdf42e98792039ff',
+    len: 31,
+    sha256: '0x18ab0b9eb944fd0dd179b76e9f0932dbf595cb0b3f9b9a9924132d0a78def23b',
   },
 };
 
