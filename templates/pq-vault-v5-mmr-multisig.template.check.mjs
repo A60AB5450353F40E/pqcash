@@ -1,29 +1,29 @@
-// Verifies exact v4.1 shell bytes, router size, pattern fingerprints, and pinned ms_witness_pin digest for v4.1 MMR multisig.
+// Verifies exact v5.0 shell bytes, router size, pattern fingerprints, and pinned ms_witness_pin digest for v5.0 MMR multisig.
 // Prerequisites: npm i @bitauth/libauth@next
-// Usage: node templates/pq-vault-v4-mmr-multisig.template.check.mjs
+// Usage: node templates/pq-vault-v5-mmr-multisig.template.check.mjs
 import { readFileSync } from 'node:fs';
 import * as libauth from '@bitauth/libauth';
 import { fingerprintBytecode } from './lib/bytecode-fingerprint.mjs';
 
 const TEMPLATE_URL = new URL(
-  './pq-vault-v4-mmr-multisig.template.json',
+  './pq-vault-v5-mmr-multisig.template.json',
   import.meta.url,
 );
 
-// Exact fixed bytes of the 57B v4.1 outer shell around the 32B leader_router_hash (pins all constants)
+// Exact fixed bytes of the 62B v5.0 outer shell around the 32B leader_router_hash (pins all constants)
 const SHELL_PREFIX_HEX = '748c6376a820';
-const SHELL_SUFFIX_HEX = '885689568a6776c7c0c788ca517f75014f8768';
+const SHELL_SUFFIX_HEX =
+  '880089008a67c06576c76bcb01188e60975a9c666c6c8768';
 // Normalized push-stripped pattern fingerprints (for node-RPC / indexer pattern recognition only)
-const V4_SHELL_PATTERN_FINGERPRINT =
-  '226a2d234c3da3b2d0016c80d2c0e27ddbd0577da00e8735f412df7331f4f8bd';
+const V5_SHELL_PATTERN_FINGERPRINT =
+  '7afae434987b68c21a7f034ab3febe22fdcd0df6bc69249a24483da802035ad6';
 const ROUTER_MS_PATTERN_FINGERPRINT =
-  '2e47c3753f04dc6605022ddc1a4285437bd9b56a84e35459f121f382916883d2';
+  'c7e6cf553fad9e9fa61dd07d110ab19d00fc97190d28254b0f7429eaa93d1a3a';
 
 const PINNED = {
   ms_witness_pin: {
-    len: 35,
-    sha256:
-      '0x537c2062fd5126fcc542a73f331509d05505f23ee56e6a8d65677bbdffa5c08b',
+    len: 31,
+    sha256: '0x18ab0b9eb944fd0dd179b76e9f0932dbf595cb0b3f9b9a9924132d0a78def23b',
   },
 };
 
@@ -49,6 +49,7 @@ const redeem = compile('_redeem_ms');
 const router = compile('router_ms');
 const shellFp = fingerprintBytecode(redeem);
 const routerFp = fingerprintBytecode(router);
+const actualSuffixHex = hex(redeem.slice(38));
 
 const modules = Object.fromEntries(
   Object.entries(PINNED).map(([id, exp]) => {
@@ -67,13 +68,13 @@ const modules = Object.fromEntries(
 
 const structure = {
   p2shType: ['p2sh32', 'p2sh20'].includes(raw.scripts.prevout_ms.lockingType),
-  exactV4Shell:
-    redeem.length === 57 &&
+  exactV5Shell:
+    redeem.length === 62 &&
     hex(redeem.slice(0, 6)) === SHELL_PREFIX_HEX &&
-    hex(redeem.slice(38)) === SHELL_SUFFIX_HEX,
+    actualSuffixHex === SHELL_SUFFIX_HEX,
   shellPatternFingerprintOk:
-    shellFp.fingerprint === V4_SHELL_PATTERN_FINGERPRINT,
-  routerLen169: router.length === 169,
+    shellFp.fingerprint === V5_SHELL_PATTERN_FINGERPRINT,
+  routerLen135: router.length === 135,
   routerPatternFingerprintOk:
     routerFp.fingerprint === ROUTER_MS_PATTERN_FINGERPRINT,
 };
@@ -85,6 +86,7 @@ const ok =
 console.log({
   ok,
   shellLen: redeem.length,
+  shellSuffixHex: actualSuffixHex,
   shellPatternFingerprint: '0x' + shellFp.fingerprint,
   routerLen: router.length,
   routerMsPatternFingerprint: '0x' + routerFp.fingerprint,
