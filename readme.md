@@ -315,7 +315,7 @@ Every parameter-free v5.0 module has a universal constant **SHA-256 of bytecode*
 | slhdsa_cds_core | 317B | 0x09403295963bc086e4a873e239773bca8f43ec4158d9772c11a01f5fd3e2bf0c | Reusable (3 -> 1) strict-NULLFAIL SLH-DSA core |
 | slhdsa_cds | 570B | 0xe184f0a42cfd1f1068a1af900fda0119bd558be5f5ee48b750adee0a218e4518 | 1-shot (3 -> 1) plug-in: slhdsa_init \|\| slhdsa_cds_core |
 | hybrid_cds | 607B | 0x0aabbbe6bd23699d02c7654f0be9f73134e01612bc413b3271f82695a7da55ed | 1-shot (3 -> 1): <0x08> \|\| hybrid_cds_prefix \|\| slhdsa_cds |
-| ms_witness_pin | 35B | 0x4dd4a108340052ae70ba9776c074d76ebc0d697def645cd5cdf42e98792039ff | Layer 3 (2 -> 0) generalized multisig witness pin (<80B guard) |
+| ms_witness_pin | 31B | 0x18ab0b9eb944fd0dd179b76e9f0932dbf595cb0b3f9b9a9924132d0a78def23b | Layer 3 (2 -> 0) generalized multisig witness pin (1..127B guard) |
 
 *(Parameterized templates embed per-vault hashes/parameters and therefore have no single constant SHA-256 of bytecode. All `62B` outer shells share exact fixed prefix `0x748c6376a820` (`6B`) and suffix `0x880089008a67c06576c76bcb01188e60975a9c666c6c8768` (`24B`) around the 32-byte `leader_router_hash`. For node-RPC/indexer pattern recognition only, normalized push-stripped bytecode pattern fingerprints are: `prevout_*` `0x7afae434987b68c21a7f034ab3febe22fdcd0df6bc69249a24483da802035ad6`, `router_a` `0x59a292a300b7d4415e7a6fd20e33d5f3a9a5d2a25a4bb2f54f134f7b2cd77a69`, `router_b` `0xa70c16abd6af63d166c341d4a7908ec34b79e60089edbed5428852dc8e73f5a8`, `router_c` `0x52b69c83293cc784e0a7b237d7be82448a62cce1339a9d3fd208ef23d98e8283`, and `router_ms` `0xc7e6cf553fad9e9fa61dd07d110ab19d00fc97190d28254b0f7429eaa93d1a3a`.)*
 
@@ -414,18 +414,18 @@ Draft `CHIP-2026-12`[\[14\]](https://gitlab.com/0353F40E/pqcm) explores deprecat
 
 ### Double-Spend Proofs (DSP v2)
 
-Because `prevout_*` does not execute `OP_CHECKSIG` at top level, v5.0 uses a DSP v2 extension matching the exact fixed prefix/suffix bytes of the `62B` shell (never a push-stripped pattern fingerprint), canonical routers (`router_a`/`b`/`c`), and canonical `spend_script` templates:
+Because `prevout_*` does not execute `OP_CHECKSIG` at top level, v5.0 uses a DSP v2 extension matching the exact fixed prefix/suffix bytes of the `62B` shell (never a push-stripped pattern fingerprint), canonical routers (`router_a`/`b`/`c`), and canonical `spend_script` templates. A complete DSP pairs any two distinct conflicting spend commitments to the same disputed outpoint `U` (leader + leader, leader + follower, or follower + follower, with distinct signatures / transaction digests):
 
 - **Universal O(1) CDS-leg leader proof (any `spend_script`):** Two valid branch-CDS authentications (full `hybrid_cds` on Profile B `sel = <1>`, or `esc_cds_body`/`pq_cds_body` on pure-PQ legs) over `(SHA256(spend_script_1) || U_37B)` and `(SHA256(spend_script_2) || U_37B)` for the same 37-byte outpoint `U_37B = txhash (32B) || LE5(vout) (5B)` with `pq_sig_1 != pq_sig_2` (or `sel_1 != sel_2`). Works for any future custom `spend_script`, fires on key-holder re-signs, and blocks both classical `PQ_1`-break forgeries and quantum `secp_tx_sig`-only bystander alarms.
 - **Profile A Classical leader proof (`sel = <1>`):** Verify `OP_SHA256(secp_pk) == param_secp_pk_hash` inside `router_a` and check the `OP_CHECKSIG` signature with `scriptCode = router_a` (paired with either a second `sel = <1>` BIP143 pushdata proof or a conflicting `sel = <0>` Escape branch-CDS proof).
 - **Profile A Classical O(N) follower proof (`sel = <1>`, `curr_outpoint != U`):**
     1. Verify disputed outpoint `U`'s locking bytecode matches the `P2SH32`/`P2SH20` lock of `prevout_a` and `SHA256(secp_pk) == param_secp_pk_hash` inside `router_a`.
-    2. Supply all `inCnt` 36-byte BIP143 outpoints (`hashPrevouts`, confirming `curr_outpoint` at `leader_idx` and `U` at `k != leader_idx`) and the leader's `curr.nSequence` (verifying `(curr.nSequence >> 24) & 0x0f == 0x0a`), with opaque `hashUtxos` (present iff `ht == 0x61`, `0B` if `ht == 0x41`), `hashSequence`, and `hashOutputs`.
+    2. Supply all `inCnt` 36-byte BIP143 outpoints (`hashPrevouts`, confirming `curr_outpoint` at `leader_idx` and `U` at `k != leader_idx`) and the leader's `curr.nSequence` (verifying `(curr.nSequence >> 24) & 0x0f == 0x0a`), with opaque `hashUtxos` (present iff `ht == 0x61`, `0B` if `ht == 0x41`), `hashSequence` (safe to leave opaque because the owner's `SIGHASH_ALL` signature binds same-`scriptPubKey` `U` regardless of `U`'s sequence nibble), and `hashOutputs`.
     3. Verify `secp_sig_ht` (`ht in {0x41, 0x61}`) over the reconstructed BIP143 preimage with `scriptCode = router_a`.
 - **Mode 1 (`cs_cds_sighash`) O(N) follower proof (`curr_outpoint != U`):**
     1. Verify disputed outpoint `U`'s locking bytecode matches the `P2SH32`/`P2SH20` lock of `prevout_*`.
     2. Verify the leader's full branch-CDS authentication over `SHA256(spend_script) || curr_outpoint_37B` and confirm `spend_script` matches canonical `spend_script_cs_cds` with `ht in {0x41, 0x61}`.
-    3. Supply all `inCnt` 36-byte BIP143 outpoints (`hashPrevouts`, confirming `curr_outpoint` at `leader_idx` and `U` at `k != leader_idx`) and the leader's `curr.nSequence` (verifying `(curr.nSequence >> 24) & 0x0f == 0x0a`), with opaque `hashUtxos` (included iff `ht == 0x61`, `0B` if `ht == 0x41`), `hashSequence`, and `hashOutputs`, and verify `SHA256(preimage) == mid` with `scriptCode = cs_cds_sighash` (`12B`).
+    3. Supply all `inCnt` 36-byte BIP143 outpoints (`hashPrevouts`, confirming `curr_outpoint` at `leader_idx` and `U` at `k != leader_idx`) and the leader's `curr.nSequence` (verifying `(curr.nSequence >> 24) & 0x0f == 0x0a`), with opaque `hashUtxos` (included iff `ht == 0x61`, `0B` if `ht == 0x41`), `hashSequence` (safe to leave opaque as above), and `hashOutputs`, and verify `SHA256(preimage) == mid` with `scriptCode = cs_cds_sighash` (`12B`).
 - **Mode 2 (`sighash_builder`, `'PQV-SH\x05\x00'`) O(N) follower proof (`curr_outpoint != U`):**
     1. Verify `U`'s locking bytecode matches `prevout_*` (blocking unrelated CoinJoin co-participants from being cited).
     2. Verify the leader's full branch-CDS authentication over `SHA256(spend_script) || curr_outpoint_37B` and confirm `spend_script` matches canonical `spend_script_sighash_builder` (`filler_check || sighash_builder || <sighash_digest> OP_EQUALVERIFY`).
@@ -527,7 +527,7 @@ Spending any v5.0 `P2SH32` vault (leader or follower) on an unauthorized transac
 - **Aggregation `nSequence` rule (all profiles):** For aggregating spends (`N > 1`), designate **exactly one** `leader_idx` per `scriptPubKey`, set its `nSequence` nibble 6 `== 0xA` (`0xfaffffff`, or `0x0a00xxxx` / `0x0a40xxxx` for BIP 68 / `OP_CSV`—remembering that any `nSequence != 0xffffffff` enables consensus `nLockTime` enforcement), set every same-`scriptPubKey` follower's `nSequence` nibble 6 `!= 0xA` (`0xffffffff`), and unlock each follower as `[pushNum(leader_idx), pushBytes(prevout_*)]`. For single-input or partial-sighash spends, keep leader `nSequence` nibble 6 `!= 0xA` (`0xffffffff`).
 - **Signing pipeline — Mode 1 (`cs_cds_sighash`, Profiles B, C, or A Escape):**
     1. Set `ht = 0x61` when aggregating (`nSeq[27:24] == 0xA`); any BCH sighash flag is allowed when `nSeq[27:24] != 0xA`.
-    2. Compute `mid = SHA256(SighashPreimage(tx, leader_idx, scriptCode = cs_cds_sighash, ht))` and sign `SHA256(mid)` with 64B BCH Schnorr (`secp_sk` on Profile B, or fresh `d_eph` on Profile C / Escape, discarding `d_eph` immediately).
+    2. Compute `mid = SHA256(SighashPreimage(tx, leader_idx, scriptCode = cs_cds_sighash, ht))` and sign `SHA256(mid)` with 64B BCH Schnorr (`secp_sk` on Profile B, or a fresh CSPRNG-generated—or secret-keyed deterministic—`d_eph` on Profile C / Escape, discarding `d_eph` immediately to preserve classical TXID non-malleability).
     3. Assemble `spend_script` (`filler_check || <mid> || <ht> || <secp_pk> || <cs_cds_sighash> <3> OP_DEFINE <3> OP_INVOKE`) and form the fixed 69-byte CDS payload `signed_msg = SHA256(spend_script) || curr_txhash (32B) || LE5(curr_vout) (5B)`.
     4. Sign `signed_msg`: on Profile B Hybrid, pack `0x40 || secp_cds_sig (64B over SHA256(signed_msg)) || slhdsa_sig (Pure SLH-DSA, ctx = "")`; on Profile C or Escape legs, produce `slhdsa_sig` directly.
 - **Signing pipeline — Mode 2 (`sighash_builder`, 0-CS):**
@@ -577,30 +577,29 @@ Push `M` interleaved triplets in strictly ascending `leaf_idx` order (`0 <= idx_
 
 Because co-signers' `hashSequence` / Stream 1 signs every input's `nSequence`, leader vs. follower slot assignment is automatically committed even before witness pinning.
 
-### Zero-Malleability Co-Signer Witness Pin (`ms_witness_pin`, `35B`)
+### Zero-Malleability Co-Signer Witness Pin (`ms_witness_pin`, `31B`)
 
-Because `SIGHASH_ALL | SIGHASH_UTXOS` and `sighash_builder` do not sign sibling `unlockingBytecode`s, `router_ms` alone locks transaction effects while leaving the multisig witness malleable (duplicate leaders on follower slots or `sib_idx` permutations). Spend-script-capable co-signers (Profiles A Escape, B, and C) eliminate this deterministically—with zero `OP_RETURN` outputs and full Mode 1 compatibility—by embedding the parameter-free `35B` `ms_witness_pin` module (`SHA256 = 0x4dd4a108...39ff`, zero altstack/Fn IDs, `(2 -> 0)`) in their `spend_script`:
+Because `SIGHASH_ALL | SIGHASH_UTXOS` and `sighash_builder` do not sign sibling `unlockingBytecode`s, `router_ms` alone locks transaction effects while leaving the multisig witness malleable (duplicate leaders on follower slots or `sib_idx` permutations). Spend-script-capable co-signers (Profiles A Escape, B, and C) eliminate this deterministically—with zero `OP_RETURN` outputs and full Mode 1 compatibility—by embedding the parameter-free `31B` `ms_witness_pin` module (`SHA256 = 0x18ab0b9e...f23b`, zero altstack/Fn IDs, `(2 -> 0)`) in their `spend_script`:
 
 ```text
 // Usage inside co-signer spend_script (Mode 1 cs_cds_sighash or Mode 2 sighash_builder):
 //   <sha256(leader_ss)> <leader_idx> ms_witness_pin   (repeat per multisig vault in TX)
-OP_DUP OP_INPUTBYTECODE OP_SHA256
-OP_ROT OP_EQUALVERIFY
-OP_DUP OP_UTXOBYTECODE OP_TXINPUTCOUNT
+OP_TUCK OP_INPUTBYTECODE OP_SHA256 OP_EQUALVERIFY
+OP_DUP OP_UTXOBYTECODE OP_SWAP OP_TXINPUTCOUNT
 OP_BEGIN
   OP_1SUB
-  OP_DUP <3> OP_PICK OP_NUMNOTEQUAL OP_IF
-    OP_DUP OP_UTXOBYTECODE <2> OP_PICK OP_EQUAL OP_IF
-      OP_DUP OP_INPUTBYTECODE OP_SIZE OP_NIP <80> OP_LESSTHAN OP_VERIFY
-    OP_ENDIF
+  OP_2DUP OP_NUMNOTEQUAL
+  OP_OVER OP_UTXOBYTECODE <4> OP_PICK OP_EQUAL
+  OP_BOOLAND OP_IF
+    OP_DUP OP_INPUTBYTECODE OP_SIZE OP_SIZE <1> OP_NUMEQUALVERIFY OP_2DROP
   OP_ENDIF
   OP_IFDUP OP_NOT
 OP_UNTIL
 OP_2DROP
 ```
 
-- **How it locks every byte:** Pinning `SHA256(OP_INPUTBYTECODE(leader_idx))` fixes the leader's proofs, `sib_idx` values, and slot; requiring `<80B` on all other inputs matching `OP_UTXOBYTECODE(leader_idx)` forces every sibling onto the unique `MINIMALDATA` follower push `[pushNum(leader_idx), prevout_ms]` (`64B`–`68B`).
-- **Cost & composability:** Adds `69B` (`leader_idx <= 16`) per pinned vault to `spend_script` (fits `L <= 10,000B` at `F = 850` in Mode 1; trim `F` 1-for-1 for multi-vault or Mode 2 spends with zero net VM-budget loss) and costs `~2.5k` `opCost` / `0` hashes per follower (`~1.5k` per non-vault input, supporting **~650+ followers** in Mode 1's `+1.64M`–`+1.73M` `opCost` headroom). Multi-vault and nested spends repeat `<h_v> <idx_v> ms_witness_pin`; single-input multisig spends with zero followers can optionally emit `<leader_idx> OP_INPUTBYTECODE OP_SHA256 <h> OP_EQUALVERIFY` in O(1).
+- **How it locks every byte:** Pinning `SHA256(OP_INPUTBYTECODE(leader_idx))` fixes the leader's proofs, `sib_idx` values, and slot; applying `OP_SIZE OP_SIZE <1> OP_NUMEQUALVERIFY` on every other input matching `OP_UTXOBYTECODE(leader_idx)` enforces `1 <= len(scriptSig) <= 127` (since minimal BCH ScriptNums encode `1..127` in 1 byte), blocking any `router_ms` leader (`>= 240B`) and forcing every sibling onto the unique `MINIMALDATA` follower push `[pushNum(leader_idx), prevout_ms]` (`64B`–`68B`).
+- **Cost & composability:** Adds `65B` (`leader_idx <= 16`) per pinned vault to `spend_script` (place after `cs_cds_sighash` / `sighash_builder` to fail fast on invalid signatures; fits `L <= 10,000B` at `F = 850` in Mode 1, or trim `F` 1-for-1 for multi-vault / Mode 2 spends with zero net VM-budget loss) and costs `~2.2k` `opCost` / `0` hashes per input (supporting **~740+ followers** in Mode 1's `+1.64M`–`+1.73M` `opCost` headroom). Multi-vault and nested spends repeat `<h_v> <idx_v> ms_witness_pin`; single-input multisig spends with zero followers can optionally emit `<leader_idx> OP_INPUTBYTECODE OP_SHA256 <h> OP_EQUALVERIFY` in O(1).
 - **Non-`spend_script` co-signers:** One pinning co-signer suffices for TX-wide non-malleability, though having all spend-script co-signers include it avoids trusting peers. If all `M` signers use bare `OP_CHECKSIG` (e.g. Profile A Classical / `P2PKH`), transaction effects stay bound by `SIGHASH_ALL | SIGHASH_UTXOS` while the multisig witness remains TXID-malleable.
 
 ### Security Obligations
@@ -634,7 +633,7 @@ In a 100 KB standard transaction, `router_ms` supports up to **9–10 simultaneo
 - Hardened Layer 1 (`prevout_*`, `62B`, pattern `0x7afae434...5ad6`): moved the aggregation opt-in from `0x4f` in `scriptSig` to `nSequence` nibble 6 (`bits 27..24 == 0xA`, BIP 68 / `OP_CSV` compatible and automatically signed by BIP143 and `sighash_builder`), deduplicated the mutual-exclusion follower check via a 2-iteration `OP_BEGIN ... OP_UNTIL` loop (`64B` / `105B`-wire followers at constant `5,376` `opCost`), and registered `leader_router` at `Fn <0>` (contiguous `<0>..<5>` function table).
 - Unified and shrank Layer 2 routers in natural `A -> B -> C` deployment order using single-`SHA256` mini-Merkle leaves `bh = SHA256(SHA256(cds_body) || SHA256(pk))`, fixed `69B` outpoint-pinned CDS payloads (`SHA256(spend_script) || curr_txhash || LE5(curr_vout)`), explicit `OP_EQUALVERIFY`, and zero altstack: **Profile A** (`105B`, `secp0 OR scheme1`, `271B` classical leader beating `P2PKH` at `N >= 6`), **Profile B** (`69B`, branchless `scheme0 OR scheme1`), **Profile C** (`62B`, fixed-size `scheme0`), and optimized **MMR Multisig** (`135B`/`136B`, `−32B` and `~14%` lower `opCost`).
 - Optimized and renamed the CDS plug-ins: `hybrid_cds_prefix` (`41B` -> `36B`, `0xfdf19b76...bbb2`), `slhdsa_cds` (`613B` -> `570B`, `0xe184f0a4...4518`, via `48B` `fn_merkle`, `121B` backward `fn_wots_pk`, and `0x534c48` `d = 0` dispatch—cutting average SLH-DSA `opCost` from `~6.96M` to `~5.99M`), and `hybrid_cds` (`655B` -> `607B`, `0x0aabbbe6...55ed`).
-- Simplified Layer 3 to two unified spend-time modes: `12B` `cs_cds_sighash` (`Fn <3>`, ~855–860 SLH-DSA inputs/TX) and `270B` pure `(0 -> 1)` `sighash_builder` (`'PQV-SH\x05\x00'`, `0x248f0deb...ac67`, scaling zero-`OP_CHECKSIG` consolidation to **~150–247+ pure-PQ inputs/TX**), plus updated `35B` `<80B`-guard `ms_witness_pin` (`0x4dd4a108...39ff`).
+- Simplified Layer 3 to two unified spend-time modes: `12B` `cs_cds_sighash` (`Fn <3>`, ~855–860 SLH-DSA inputs/TX) and `270B` pure `(0 -> 1)` `sighash_builder` (`'PQV-SH\x05\x00'`, `0x248f0deb...ac67`, scaling zero-`OP_CHECKSIG` consolidation to **~150–247+ pure-PQ inputs/TX**), plus optimized `31B` `1..127B`-guard `ms_witness_pin` (`0x18ab0b9e...f23b`).
 - Documented the `A -> B -> C` custody lifecycle and clean wallet upgrade paths to native `OP_SIGHASH` and overloaded `OP_CHECKDATASIG` (`CHIP-2026-06`).
 
 **Revision 4.1** (tag: `rev4.1`)
