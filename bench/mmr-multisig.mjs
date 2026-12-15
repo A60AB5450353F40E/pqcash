@@ -79,6 +79,6 @@ for (const [m, n] of [
 }
 
 console.log(
-  'MMR Multisig v6.0 VM Boundary Benchmark (measured worst-case tallest-mountain proofs, zero filler):',
+  'MMR Multisig v7.0 VM Boundary Benchmark (measured worst-case tallest-mountain proofs, zero filler):',
 );
 console.table(rows);

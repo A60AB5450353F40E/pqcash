@@ -2,9 +2,16 @@ import assert from 'node:assert/strict';
 import { slh_dsa_sha2_128s } from '@noble/post-quantum/slh-dsa.js';
 import { concat, num2bin, rev, sha256 } from './encoding.mjs';
 
-export const SLHDSA_128S_PK_LEN = 32;
+export const SLHDSA_128S_SCHEME_TAG = 0x08;
+export const SLHDSA_128S_NATIVE_PK_LEN = 32;
+export const SLHDSA_128S_PK_LEN = 33; // CHIP-2026-06: 0x08 || PK.seed(16) || PK.root(16)
 export const SLHDSA_128S_SIG_LEN = 7856;
 export const SLHDSA_128S_MEAN_HASH_ITERS = 4316;
+
+export const tagSlhdsaPk = (nativePk) => {
+  assert.equal(nativePk.length, SLHDSA_128S_NATIVE_PK_LEN);
+  return concat(Uint8Array.of(SLHDSA_128S_SCHEME_TAG), nativePk);
+};
 
 let slhMsgFirst = null;
 
@@ -56,8 +63,8 @@ export const MOCK_PQ_CDS_SCRIPT = `
   OP_ROT OP_SIZE OP_DUP OP_IF
     <32> OP_GREATERTHANOREQUAL OP_VERIFY
     <32> OP_SPLIT OP_DROP
-    <0> OP_DROP
-    OP_SWAP OP_SIZE <32> OP_NUMEQUALVERIFY
+    OP_SWAP OP_SIZE <33> OP_NUMEQUALVERIFY
+    OP_DUP <1> OP_SPLIT OP_DROP <0x08> OP_EQUALVERIFY
     OP_ROT OP_CAT OP_SHA256 OP_EQUALVERIFY <1>
   OP_ELSE
     OP_2DROP OP_2DROP <0>

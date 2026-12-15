@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "specVersion": "6.0",
+  "specVersion": "7.0",
   "digestVersion": "PQV-SH-5.0",
   "domainHex": "5051562d53480500",
   "hashByteOrder": "wire (VM introspection order; reverse of display txid)",

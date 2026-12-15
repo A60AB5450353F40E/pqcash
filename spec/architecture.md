@@ -1,12 +1,12 @@
-# Universal Post-Quantum Vault v6.0 — Architecture Specification
+# Universal Post-Quantum Vault v7.0 — Architecture Specification
 
-Status: Specification Freeze (v6.0, pending external verification)
+Status: Specification Freeze (v7.0, pending external verification)
 Target VM: BCH_2026_05 (Bitcoin Cash May 2025 & May 2026 Upgrades)
-Canonical Manifest: ../templates/v6-bytecode-manifest.json
+Canonical Manifest: ../templates/v7-bytecode-manifest.json
 
 ## 1. Scope and Design Separation
 
-Universal Post-Quantum Vault v6.0 decomposes custody into three strictly separated script layers so that dormant UTXOs commit to authorization policy at funding time while deferring transaction-binding mechanics to spend time:
+Universal Post-Quantum Vault v7.0 decomposes custody into three strictly separated script layers so that dormant UTXOs commit to authorization policy at funding time while deferring transaction-binding mechanics to spend time:
 
 | Layer | Module Family | Commitment Time | Responsibility |
 | --- | --- | --- | --- |
@@ -16,7 +16,7 @@ Universal Post-Quantum Vault v6.0 decomposes custody into three strictly separat
 
 ## 2. Virtual Machine Prerequisites (BCH_2026_05)
 
-All v6.0 scripts execute under standard `BCH_2026_05` relay and consensus rules without additional protocol changes:
+All v7.0 scripts execute under standard `BCH_2026_05` relay and consensus rules without additional protocol changes:
 
 - `CHIP-2021-05` (Targeted VM Limits, 2025): 10,000-byte stack element cap; input-length-scaled budgets `opCostLimit = (L + 41) * 800`, `hashLimit = floor((L + 41) / 2)`, and `sigChecksLimit = floor((L + 41) / 43)` where `L = len(unlockingBytecode)`.
 - `CHIP-2024-07` (High-Precision Arithmetic, 2025): BigInt ScriptNums for 168-bit FORS and 140-bit WOTS+ integer packing.
@@ -27,7 +27,7 @@ All v6.0 scripts execute under standard `BCH_2026_05` relay and consensus rules 
 
 ## 3. Layer 1 — Outer Redeem-Script Template (`prevout_*`, 62 Bytes)
 
-Every v6.0 profile (Profiles A, B, C, and MMR Multisig) uses the identical 62-byte redeem-script structure parameterized solely by a 32-byte `leader_router_hash`:
+Every v7.0 profile (Profiles A, B, C, and MMR Multisig) uses the identical 62-byte redeem-script structure parameterized solely by a 32-byte `leader_router_hash`:
 
 ```text
 // Follower entry (depth == 1): [leader_idx]
@@ -129,8 +129,8 @@ Specified normatively in `spec/sighash-v5.md`. Executes zero elliptic-curve oper
 
 ### 5.3. Forward Upgrade Path
 
-- `OP_SIGHASH`: Already-funded dormant v6.0 UTXOs can replace `cs_cds_sighash` or `sighash_builder` inside `spend_script` at spend time with native `OP_SIGHASH` opcodes once activated, requiring zero UTXO migration.
-- `CHIP-2026-06`: Newly created vaults can replace the 570B/607B Script `cds_body` with a native overloaded `OP_CHECKDATASIG` body and `F = 0` while preserving Layer 1 and Layer 3 unchanged.
+- `OP_SIGHASH`: Already-funded dormant v7.0 UTXOs can replace `cs_cds_sighash` or `sighash_builder` inside `spend_script` at spend time with native `OP_SIGHASH` opcodes once activated, requiring zero UTXO migration.
+- `CHIP-2026-06`: Newly created vaults keep the exact same Layer 1 shell, Layer 2 routers, Layer 3 `spend_script`s, and `33B`/`66B` `0x08`-tagged public-key encodings—replacing the `604B` `hybrid_cds` Script body with a 1-byte native `OP_CHECKDATASIG` (`0xba`) opcode and `F = 0` (signing `SHA256(msg_69B)` per CHIP-2026-06 §3; standalone atomic `0x08` keys adopt `0xba` once permitted by a future policy relaxation).
 
 ## 6. Cryptographic Plug-In Interface and Function Namespace
 
@@ -138,7 +138,7 @@ Every `cds_body` registered at `Fn <1>` MUST satisfy five invariants:
 
 1. Arity `(3 -> 1)`: consumes `[sig, msg, pk]` and leaves `[valid (bool)]` without disturbing deeper stack items.
 2. Strict `NULLFAIL` ordering: checks `len(sig) == 0` BEFORE validating `pk` length; returns `<0>` iff `len(sig) == 0` and aborts execution on any non-empty invalid signature, malformed key, or length mismatch.
-3. Internal length checks: validates exact expected `sig` and `pk` byte lengths on the non-empty branch.
+3. Internal scheme-tag and length checks: validates its own leading `CHIP-2026-06` scheme type byte (e.g., `0x08`) and exact expected `sig` and `pk` byte lengths on the non-empty branch.
 4. Altstack hygiene: leaves the altstack identical to its pre-call state on every non-aborting path.
 5. Function table isolation: MUST NOT define function IDs `<0>..<5>` (`0x`, `0x01..0x05`).
 
@@ -158,26 +158,26 @@ Every `cds_body` registered at `Fn <1>` MUST satisfy five invariants:
 
 ### 6.2. Reference FIPS 205 SLH-DSA-SHA2-128s and Hybrid Modules
 
-- `hybrid_cds_prefix` (36B): `(4 -> 3)` zero-`OP_CHECKSIG` adapter `[compound_sig, msg, compound_pk, pq_tag] -> [pq_sig, msg, pq_pk]`. Parses `compound_pk = secp_pk (33B) || dispatch (1B) || pq_pk` (`dispatch == pq_tag`), requires `compound_sig = 0x40 || secp_cds_sig (64B) || pq_sig (>= 1B)`, runs `OP_CHECKDATASIGVERIFY` over `(secp_cds_sig, msg, secp_pk)`, and forwards unhashed `msg` to the PQ verifier.
-- `slhdsa_cds` (570B = `slhdsa_init` 253B + `slhdsa_cds_core` 317B): Implements FIPS 205 Pure `SLH-DSA-SHA2-128s` (`ctx = ""`, `n = 16`, `h = 63`, `d = 7`, `h' = 9`, `a = 12`, `k = 14`, `w = 16`, `m = 30`; `pk = 32B`, `sig = 7,856B`). On `msg_69B`, the inner `H_msg` preimage `R (16B) || PK.seed (16B) || PK.root (16B) || 0x0000 (2B) || msg (69B)` is 119 bytes, fitting inside two 64-byte SHA-256 blocks.
-- `hybrid_cds` (607B): `<0x08> || hybrid_cds_prefix || slhdsa_cds`.
+- `hybrid_cds_prefix` (29B): Scheme-agnostic `(3 -> 3)` zero-`OP_CHECKSIG` adapter `[compound_sig, msg, compound_pk] -> [pq_sig, msg, tagged_pq_pk]`. Splits `compound_pk = secp_pk (33B) || tagged_pq_pk`, requires `compound_sig = 0x40 || secp_cds_sig (64B) || pq_sig (>= 1B)`, runs `OP_CHECKDATASIGVERIFY` over `(secp_cds_sig, msg, secp_pk)`, and forwards unhashed `msg` and `tagged_pq_pk` to the PQ verifier.
+- `slhdsa_cds` (575B = `slhdsa_init` 253B + `slhdsa_cds_core` 322B): Implements FIPS 205 Pure `SLH-DSA-SHA2-128s` (`ctx = ""`, `n = 16`, `h = 63`, `d = 7`, `h' = 9`, `a = 12`, `k = 14`, `w = 16`, `m = 30`; `tagged_pk = 33B = 0x08 || PK.seed (16B) || PK.root (16B)`, `sig = 7,856B`). Enforces exact `33B` length and leading `0x08` registry tag after the empty-signature `NULLFAIL` check. On `msg_69B`, the inner `H_msg` preimage `R (16B) || PK.seed (16B) || PK.root (16B) || 0x0000 (2B) || msg (69B)` is 119 bytes, fitting inside two 64-byte SHA-256 blocks.
+- `hybrid_cds` (604B): `hybrid_cds_prefix || slhdsa_cds`.
 
 ## 7. Canonical Module Digests and Pattern Fingerprints
 
-All parameter-free modules are pinned by exact bytecode length and SHA-256 in `templates/v6-bytecode-manifest.json` and verified via `scripts/check-bytecode.mjs`:
+All parameter-free modules are pinned by exact bytecode length and SHA-256 in `templates/v7-bytecode-manifest.json` and verified via `scripts/check-bytecode.mjs`:
 
 | Module | Bytes | SHA-256 of Bytecode |
 | --- | --- | --- |
 | cs_cds_sighash | 12 | 0x64d013573f8e8b80992a4976d398f6e91119d128e22bad29d5b54b647b65d097 |
-| hybrid_cds_prefix | 36 | 0xfdf19b761ebb5a29a1edff6e1d40a9c5024cfb21232dd0c3c317ed8a23c8bbb2 |
+| hybrid_cds_prefix | 29 | 0xe675fe641b4d57d1ea77a6b264784e8a7a735b317cf82d1afb42fbcaad9ecce9 |
 | s16_flush | 11 | 0x10b4bfca83fc13da764f7784befb79d1d4259f16c79006a3464a49c6c1381b3c |
 | tok_in_prefix | 32 | 0x13d7c3c071f49869874958c06820c8e14e029c2d608fd879042405237d5c789f |
 | tok_out_prefix | 30 | 0x5de41566341a9a71139533fa2510cbf08e6a896e370b0628eaad1b80f3e1a99e |
 | sighash_builder | 270 | 0x248f0deb8fec9fbf8c8fac8fe5027d62eaf523ea844e74b832124c5fb653ac67 |
 | slhdsa_init | 253 | 0xef8bbab580a66adcab9895077ae96d2d56347ec4681f2d07e607307b47d959b8 |
-| slhdsa_cds_core | 317 | 0x09403295963bc086e4a873e239773bca8f43ec4158d9772c11a01f5fd3e2bf0c |
-| slhdsa_cds | 570 | 0xe184f0a42cfd1f1068a1af900fda0119bd558be5f5ee48b750adee0a218e4518 |
-| hybrid_cds | 607 | 0x0aabbbe6bd23699d02c7654f0be9f73134e01612bc413b3271f82695a7da55ed |
+| slhdsa_cds_core | 322 | 0x218e24e26fab0e1694671da24d78643eebc0b4d788d4f4145a6c2d21beb63ce2 |
+| slhdsa_cds | 575 | 0xea3ca149b65e56d90a817748c3429614ff8216a403401c1aebcbf5c8b8456d76 |
+| hybrid_cds | 604 | 0x9553cd18b8b4e15302b720078451de2391e48a4b119c23e141a8bdc6ea54e5e3 |
 | ms_witness_pin | 3 | 0xaea49c36e618ff805098f2a55b16bae7d6f8ff16088fe1cf31410585c250001a |
 
 Normalized push-stripped pattern fingerprints (`src/bytecode-fingerprint.mjs`) are for indexer/RPC classification only and MUST NOT be used as consensus or double-spend-proof security checks in place of exact prefix/suffix and hash verification.

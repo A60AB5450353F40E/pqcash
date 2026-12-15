@@ -746,18 +746,21 @@ test('Layer 1/2/3 negative & malleability matrix', () => {
     );
   }
 
-  // Mismatched pq_tag (0x09 != 0x08)
+  // Mismatched CHIP-2026-06 scheme tag (0x09 != 0x08) rejected by PQ CDS plug-in on both Profile B & Profile C
   const raw = loadVaultTemplate();
-  const badTagPk = concat(v.secpPub, Uint8Array.of(0x09), v.pqPk);
+  const badTaggedPqPk = concat(Uint8Array.of(0x09), v.pqPk.subarray(1));
+  const badTagPk = concat(v.secpPub, badTaggedPqPk);
   const badComp = libauth.walletTemplateToCompilerBCH({
     ...raw,
     scripts: {
       ...raw.scripts,
       param_compound_pk: { script: `<0x${hex(badTagPk)}>` },
+      param_pq_pk: { script: `<0x${hex(badTaggedPqPk)}>` },
       param_esc_pq_pk: { script: `<0x${hex(v.escPk)}>` },
       plugin_main_pq_cds_body: { script: MOCK_PQ_CDS_SCRIPT },
       plugin_esc_pq_cds_body: { script: MOCK_PQ_CDS_SCRIPT },
       _redeem_b: { script: raw.scripts.prevout_b.script },
+      _redeem_c: { script: raw.scripts.prevout_c.script },
     },
   });
   const badRedeemB = badComp.generateBytecode({
@@ -790,7 +793,7 @@ test('Layer 1/2/3 negative & malleability matrix', () => {
       concat(
         Uint8Array.of(0x40),
         v.signSchnorr(v.secpPriv, sha256(msgTag)),
-        mockPqSign(v.pqPk, msgTag),
+        mockPqSign(badTaggedPqPk, msgTag),
       ),
     ),
     pushBytes(badTagPk),
@@ -805,6 +808,32 @@ test('Layer 1/2/3 negative & malleability matrix', () => {
     txSel,
     srcTag,
     0,
-    'hybrid_cds_prefix must reject mismatched pq_tag',
+    'hybrid_cds must reject mismatched 0x09 scheme tag',
+  );
+
+  const badRedeemC = badComp.generateBytecode({
+    scriptId: '_redeem_c',
+    data: {},
+  }).bytecode;
+  const badRouterC = badComp.generateBytecode({
+    scriptId: 'router_c',
+    data: {},
+  }).bytecode;
+  const srcTagC = [plainOut(p2sh32(badRedeemC))];
+  const looseSpendC = unhex('5175');
+  const msgTagC = bindOutpoint(looseSpendC, txSel, 0);
+  txSel.inputs[0].unlockingBytecode = concat(
+    pushBytes(mockPqSign(badTaggedPqPk, msgTagC)),
+    pushBytes(badTaggedPqPk),
+    pushBytes(looseSpendC),
+    pushBytes(v.pqCdsBody),
+    pushBytes(badRouterC),
+    pushBytes(badRedeemC),
+  );
+  assertInputFails(
+    txSel,
+    srcTagC,
+    0,
+    'Profile C PQ CDS plug-in must reject mismatched 0x09 scheme tag',
   );
 });

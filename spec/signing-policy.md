@@ -1,6 +1,6 @@
-# Universal Post-Quantum Vault v6.0 — Wallet and Signer Policy Specification
+# Universal Post-Quantum Vault v7.0 — Wallet and Signer Policy Specification
 
-Status: Specification Freeze (v6.0, pending external verification)
+Status: Specification Freeze (v7.0, pending external verification)
 Reference Implementation: ../src/vault.mjs, ../src/sighash-pqv.mjs, ../src/mmr.mjs
 
 ## 1. Purpose: Consensus Mechanics vs. Signer Policy
@@ -88,15 +88,15 @@ Because WOTS+ chain work varies with the randomized message digest (`mean = 4,31
 
 | Spend Path | Recommended F | Leader Unlock L | Approx. Hash Headroom | Approx. Normal-Tail Retry Rate |
 | --- | --- | --- | --- | --- |
-| Profile B Hybrid + Mode 1 | 850B | 9,780B | +563 (~3.54 sd) | ~0.02% |
-| Profile C / Escape + Mode 1 (high margin) | 1,000B | 9,753B (C) | +555 (~3.49 sd) | ~0.02% |
-| Profile C / Escape + Mode 1 (compact) | 850B | 9,603B (C) | +480 (~3.02 sd) | ~0.13% |
-| Profile B Hybrid + Mode 2 | 916B (max) | 10,000B | Scales with N/tokens | Local check required |
-| Profile A Escape + Mode 2 | 1,048B (max) | 10,000B | +668 (N=1) .. +90 (N=247) | ~0.001% (N=1), ~2.3% (N=150), ~10% (N=200), ~49% (N=247) |
-| Profile B Escape + Mode 2 | 1,052B (max) | 10,000B | +668 (N=1) .. +90 (N=247) | ~0.001% (N=1), ~2.3% (N=150), ~10% (N=200), ~49% (N=247) |
-| Profile C Pure-PQ + Mode 2 | 1,093B (max) | 10,000B | +668 (N=1) .. +90 (N=247) | ~0.001% (N=1), ~2.3% (N=150), ~10% (N=200), ~49% (N=247) |
+| Profile B Hybrid + Mode 1 | 850B | 9,777B | +562 (~3.53 sd) | ~0.02% |
+| Profile C / Escape + Mode 1 (high margin) | 1,000B | 9,759B (C) | +558 (~3.51 sd) | ~0.02% |
+| Profile C / Escape + Mode 1 (compact) | 850B | 9,609B (C) | +483 (~3.04 sd) | ~0.12% |
+| Profile B Hybrid + Mode 2 | 919B (max) | 10,000B | Scales with N/tokens | Local check required |
+| Profile A Escape + Mode 2 | 1,042B (max) | 10,000B | +668 (N=1) .. +90 (N=247) | ~0.001% (N=1), ~2.3% (N=150), ~10% (N=200), ~49% (N=247) |
+| Profile B Escape + Mode 2 | 1,046B (max) | 10,000B | +668 (N=1) .. +90 (N=247) | ~0.001% (N=1), ~2.3% (N=150), ~10% (N=200), ~49% (N=247) |
+| Profile C Pure-PQ + Mode 2 | 1,087B (max) | 10,000B | +668 (N=1) .. +90 (N=247) | ~0.001% (N=1), ~2.3% (N=150), ~10% (N=200), ~49% (N=247) |
 
-*(Mode 2 retry rates reflect the tighter of the two VM limits under normal-tail approximations with `sd ~ 159` hash iterations / `~129k` `opCost`: `hashLimit` dominates up to `N ~ 225`, whereas `opCostLimit` dominates near the mean-cost ceiling at `N = 245..247`, where projected `opCost` headroom drops to `+18.3k..+2.8k`.)*
+*(Mode 2 retry rates reflect the tighter of the two VM limits under normal-tail approximations with `sd ~ 159` hash iterations / `~129k` `opCost`: `hashLimit` dominates up to `N ~ 225`, whereas `opCostLimit` dominates near the mean-cost ceiling at `N = 245..247`, where projected `opCost` headroom drops to `+17.7k..+2.2k`.)*
 
 If `extraSpendBytecode` (such as `ms_witness_pin`, 37B per pinned vault for `leader_idx <= 16`) is appended to `spend_script` on an `L = 10,000B`-capped spend, reduce `F` byte-for-byte so `L` stays `<= 10,000B`.
 

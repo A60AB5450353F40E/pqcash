@@ -1,13 +1,13 @@
 # PQV-SH v5.0 — Zero-OP_CHECKSIG Transaction Digest Specification
 
-Status: Specification Freeze (PQV-SH v5.0 / Vault v6.0, pending external verification)
+Status: Specification Freeze (PQV-SH v5.0 / Vault v7.0, pending external verification)
 Domain Tag: 'PQV-SH\x05\x00' (0x5051562d53480500)
 Script Module: sighash_builder (270B, SHA256 = 0x248f0deb8fec9fbf8c8fac8fe5027d62eaf523ea844e74b832124c5fb653ac67)
 Reference Implementation: ../src/sighash-pqv.mjs
 
 ## 1. Overview
 
-`PQV-SH v5.0` defines a deterministic, full-transaction commitment digest computed purely via Bitcoin Cash native introspection opcodes (`CHIP-2021-02`) and `OP_SHA256`, executing zero `OP_CHECKSIG` or `OP_CHECKDATASIG` operations. It commits to transaction version, locktime, input/output counts, executing input index and outpoint, all input outpoints and sequence numbers, all spent UTXO values/locking scripts/CashTokens, and all output values/locking scripts/CashTokens. The digest domain (`'PQV-SH\x05\x00'`) is versioned independently of outer vault revisions (so v6.0 retains v5.0 byte-for-byte digest compatibility).
+`PQV-SH v5.0` defines a deterministic, full-transaction commitment digest computed purely via Bitcoin Cash native introspection opcodes (`CHIP-2021-02`) and `OP_SHA256`, executing zero `OP_CHECKSIG` or `OP_CHECKDATASIG` operations. It commits to transaction version, locktime, input/output counts, executing input index and outpoint, all input outpoints and sequence numbers, all spent UTXO values/locking scripts/CashTokens, and all output values/locking scripts/CashTokens. The digest domain (`'PQV-SH\x05\x00'`) is versioned independently of outer vault revisions (so v6.0 and v7.0 retain v5.0 byte-for-byte digest compatibility).
 
 ## 2. Primitive Encodings and Byte Order
 

@@ -30,6 +30,7 @@ import {
   mockPqSign,
   slhDeterministicKeygen,
   slhSign,
+  tagSlhdsaPk,
 } from './slhdsa.mjs';
 import { loadVaultTemplate } from './templates.mjs';
 
@@ -112,13 +113,13 @@ export const createVaultSuite = (
 
   const mainKey = useRealSlh ? slhDeterministicKeygen(seedByte * 3 + 1) : null;
   const escKey = useRealSlh ? slhDeterministicKeygen(seedByte * 3 + 2) : null;
-  const pqPk = useRealSlh
-    ? mainKey.publicKey
-    : sha256(Uint8Array.of(0x22, seedByte));
-  const escPk = useRealSlh
-    ? escKey.publicKey
-    : sha256(Uint8Array.of(0x33, seedByte));
-  const compoundPk = concat(secpPub, Uint8Array.of(0x08), pqPk);
+  const pqPk = tagSlhdsaPk(
+    useRealSlh ? mainKey.publicKey : sha256(Uint8Array.of(0x22, seedByte)),
+  );
+  const escPk = tagSlhdsaPk(
+    useRealSlh ? escKey.publicKey : sha256(Uint8Array.of(0x33, seedByte)),
+  );
+  const compoundPk = concat(secpPub, pqPk);
 
   const signMainPq = (msg) =>
     useRealSlh
@@ -378,7 +379,7 @@ export const createVaultSuite = (
     tx,
     sourceOutputs,
     inputIndex,
-    F = 916,
+    F = 919,
     extraSpendBytecode = new Uint8Array(),
     enforcePolicy = true,
   }) => {

@@ -1,5 +1,5 @@
 // Independent FIPS 205 SLH-DSA-SHA2-128s conformance test running official NIST
-// ACVP-Server pure-mode (ctx = "") vectors directly through the compiled 570B
+// ACVP-Server pure-mode (ctx = "") vectors directly through the compiled 575B
 // slhdsa_cds CashVM verifier (zero dependency on @noble/post-quantum).
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -120,7 +120,8 @@ test('Official NIST ACVP FIPS 205 SLH-DSA-SHA2-128s pure (ctx = "") sample vecto
     const vec = fixture.vectors[i];
     const sig = unhex(vec.signature);
     const msg = unhex(vec.message);
-    const pk = unhex(vec.pk);
+    const nativePk = unhex(vec.pk);
+    const pk = concat(Uint8Array.of(0x08), nativePk); // CHIP-2026-06 33B atomic key
     const detTag =
       vec.deterministic === undefined
         ? ''
@@ -144,6 +145,15 @@ test('Official NIST ACVP FIPS 205 SLH-DSA-SHA2-128s pure (ctx = "") sample vecto
         corrupted[corrupted.length - 1] ^= 0x01;
         const bad = runSlhdsaCdsInVm({ sig: corrupted, msg, pk, seed: 950 + i });
         assertScriptRejection(bad.inputResult, `${label} 1-bit flip`);
+
+        // Wrong CHIP-2026-06 scheme tag (0x09 != 0x08) must fail slhdsa_cds
+        const wrongTag = runSlhdsaCdsInVm({
+          sig,
+          msg,
+          pk: concat(Uint8Array.of(0x09), nativePk),
+          seed: 970 + i,
+        });
+        assertScriptRejection(wrongTag.inputResult, `${label} wrong tag 0x09`);
       } else {
         assertScriptRejection(inputResult, label);
       }

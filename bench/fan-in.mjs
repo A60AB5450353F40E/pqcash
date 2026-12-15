@@ -36,7 +36,7 @@ const requireCleanMetrics = (program, label) => {
   return m;
 };
 
-// 1. Calibrate standalone slhdsa_cds (570B) across real FIPS 205 signatures
+// 1. Calibrate standalone slhdsa_cds (575B) across real FIPS 205 signatures
 const calibrateRealSlh = (sampleCount = 6) => {
   const filler = pushBytes(new Uint8Array(1000));
   const slhRedeem = concat(Uint8Array.of(0x75), rV.pqCdsBody);
@@ -117,7 +117,7 @@ const calibrateRealSlh = (sampleCount = 6) => {
 
 const { samples, meanNormOp: SLH_BASE_OP } = calibrateRealSlh(6);
 console.log(
-  `Calibrated real slhdsa_cds (570B, n=${samples.length} samples, normalized to ${SLHDSA_128S_MEAN_HASH_ITERS} hash iters): SLH_BASE_OP = ${SLH_BASE_OP}`,
+  `Calibrated real slhdsa_cds (575B, n=${samples.length} samples, normalized to ${SLHDSA_128S_MEAN_HASH_ITERS} hash iters): SLH_BASE_OP = ${SLH_BASE_OP}`,
 );
 console.table(samples);
 

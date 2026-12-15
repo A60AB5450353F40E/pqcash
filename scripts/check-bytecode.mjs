@@ -10,12 +10,12 @@ const readJson = (relName) =>
   JSON.parse(readFileSync(new URL(relName, TEMPLATES_DIR), 'utf8'));
 
 export const verifyAllBytecode = () => {
-  const manifest = readJson('v6-bytecode-manifest.json');
-  const slhRaw = readJson('pq-vault-v6-slhdsa-128s.template.json');
-  const mmrRaw = readJson('pq-vault-v6-mmr-multisig.template.json');
+  const manifest = readJson('v7-bytecode-manifest.json');
+  const slhRaw = readJson('pq-vault-v7-slhdsa-128s.template.json');
+  const mmrRaw = readJson('pq-vault-v7-mmr-multisig.template.json');
 
   const compilers = {
-    'pq-vault-v6-slhdsa-128s.template.json':
+    'pq-vault-v7-slhdsa-128s.template.json':
       libauth.walletTemplateToCompilerBCH({
         ...slhRaw,
         scripts: {
@@ -25,7 +25,7 @@ export const verifyAllBytecode = () => {
           _redeem_c: { script: slhRaw.scripts.prevout_c.script },
         },
       }),
-    'pq-vault-v6-mmr-multisig.template.json':
+    'pq-vault-v7-mmr-multisig.template.json':
       libauth.walletTemplateToCompilerBCH({
         ...mmrRaw,
         scripts: {
@@ -44,11 +44,11 @@ export const verifyAllBytecode = () => {
   };
 
   const shellDefs = [
-    ['pq-vault-v6-slhdsa-128s.template.json', 'prevout_a', '_redeem_a', slhRaw],
-    ['pq-vault-v6-slhdsa-128s.template.json', 'prevout_b', '_redeem_b', slhRaw],
-    ['pq-vault-v6-slhdsa-128s.template.json', 'prevout_c', '_redeem_c', slhRaw],
+    ['pq-vault-v7-slhdsa-128s.template.json', 'prevout_a', '_redeem_a', slhRaw],
+    ['pq-vault-v7-slhdsa-128s.template.json', 'prevout_b', '_redeem_b', slhRaw],
+    ['pq-vault-v7-slhdsa-128s.template.json', 'prevout_c', '_redeem_c', slhRaw],
     [
-      'pq-vault-v6-mmr-multisig.template.json',
+      'pq-vault-v7-mmr-multisig.template.json',
       'prevout_ms',
       '_redeem_ms',
       mmrRaw,
@@ -107,29 +107,24 @@ export const verifyAllBytecode = () => {
     }),
   );
 
-  const slhCds = compile('pq-vault-v6-slhdsa-128s.template.json', 'slhdsa_cds');
+  const slhCds = compile('pq-vault-v7-slhdsa-128s.template.json', 'slhdsa_cds');
   const slhInit = compile(
-    'pq-vault-v6-slhdsa-128s.template.json',
+    'pq-vault-v7-slhdsa-128s.template.json',
     'slhdsa_init',
   );
   const slhCore = compile(
-    'pq-vault-v6-slhdsa-128s.template.json',
+    'pq-vault-v7-slhdsa-128s.template.json',
     'slhdsa_cds_core',
   );
-  const hybCds = compile('pq-vault-v6-slhdsa-128s.template.json', 'hybrid_cds');
-  const pqTag = compile(
-    'pq-vault-v6-slhdsa-128s.template.json',
-    'param_pq_scheme_tag_1b',
-  );
+  const hybCds = compile('pq-vault-v7-slhdsa-128s.template.json', 'hybrid_cds');
   const hybPrefix = compile(
-    'pq-vault-v6-slhdsa-128s.template.json',
+    'pq-vault-v7-slhdsa-128s.template.json',
     'hybrid_cds_prefix',
   );
 
   const compositions = {
     slhdsaSplit: hex(slhCds) === hex(slhInit) + hex(slhCore),
-    hybridCdsSplit:
-      hex(hybCds) === hex(pqTag) + hex(hybPrefix) + hex(slhCds),
+    hybridCdsSplit: hex(hybCds) === hex(hybPrefix) + hex(slhCds),
   };
 
   const ok =

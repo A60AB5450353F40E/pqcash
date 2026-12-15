@@ -57,7 +57,7 @@ test('Real FIPS 205 SLH-DSA-128s: Profile A Escape (Mode 1 & Mode 2 L=10,000B)',
     tx: tx2,
     sourceOutputs: src,
     inputIndex: 0,
-    F: 1048,
+    F: 1042,
   });
   assert.equal(s2.unlockingBytecode.length, 10000);
   tx2.inputs[0].unlockingBytecode = s2.unlockingBytecode;
@@ -89,7 +89,7 @@ test('Real FIPS 205 SLH-DSA-128s: Profile B Hybrid & Escape with CashTokens', ()
     inputIndex: 0,
     F: 850,
   });
-  assert.equal(s1.unlockingBytecode.length, 9780);
+  assert.equal(s1.unlockingBytecode.length, 9777);
   tx1.inputs[0].unlockingBytecode = s1.unlockingBytecode;
   for (let i = 1; i < tx1.inputs.length; i++) {
     tx1.inputs[i].unlockingBytecode = rV.unlockFollower(rV.redeemB, 0);
@@ -108,7 +108,7 @@ test('Real FIPS 205 SLH-DSA-128s: Profile B Hybrid & Escape with CashTokens', ()
     tx: tx2,
     sourceOutputs: src,
     inputIndex: 0,
-    F: 1052,
+    F: 1046,
   });
   assert.equal(s2.unlockingBytecode.length, 10000);
   tx2.inputs[0].unlockingBytecode = s2.unlockingBytecode;
@@ -129,7 +129,7 @@ test('Real FIPS 205 SLH-DSA-128s: Profile B Hybrid & Escape with CashTokens', ()
     tx: tx3,
     sourceOutputs: src,
     inputIndex: 0,
-    F: 916,
+    F: 919,
   });
   assert.equal(s3.unlockingBytecode.length, 10000);
   tx3.inputs[0].unlockingBytecode = s3.unlockingBytecode;
@@ -175,7 +175,7 @@ test('Real FIPS 205 SLH-DSA-128s: Profile C N=840 Mode 1, N=100 Mode 2 & negativ
     tx: tx2,
     sourceOutputs: src2,
     inputIndex: 0,
-    F: 1093,
+    F: 1087,
   });
   assert.equal(s2.unlockingBytecode.length, 10000);
   tx2.inputs[0].unlockingBytecode = s2.unlockingBytecode;
@@ -184,7 +184,7 @@ test('Real FIPS 205 SLH-DSA-128s: Profile C N=840 Mode 1, N=100 Mode 2 & negativ
   }
   verifyTransaction(tx2, src2, 'REAL-SLH C-Mode2-N100');
 
-  const sigOff = pushBytes(new Uint8Array(1093)).length + 3;
+  const sigOff = pushBytes(new Uint8Array(1087)).length + 3;
   for (const bitOff of [0, 100, 5000]) {
     const badUnlock = Uint8Array.from(s2.unlockingBytecode);
     badUnlock[sigOff + bitOff] ^= 0x01;
@@ -214,15 +214,16 @@ test('Real FIPS 205 SLH-DSA-128s: Profile C N=840 Mode 1, N=100 Mode 2 & negativ
     'real SLH-DSA outpoint replay must fail',
   );
 
-  // Strict NULLFAIL & exact length enforcement on slhdsa_cds
+  // Strict NULLFAIL, 0x08 tag & exact length enforcement on slhdsa_cds
   const slhRedeem = concat(Uint8Array.of(0x75), rV.pqCdsBody);
   const slhLock = p2sh32(slhRedeem);
   const filler = pushBytes(new Uint8Array(1000));
   for (const [badSig, badPk, label] of [
     [s2.pqSig.subarray(0, 7855), rV.pqPk, '7855B sig'],
     [concat(s2.pqSig, Uint8Array.of(0)), rV.pqPk, '7857B sig'],
-    [s2.pqSig, rV.pqPk.subarray(0, 31), '31B pk'],
-    [s2.pqSig, concat(rV.pqPk, Uint8Array.of(0)), '33B pk'],
+    [s2.pqSig, rV.pqPk.subarray(1), '32B untagged pk'],
+    [s2.pqSig, concat(rV.pqPk, Uint8Array.of(0)), '34B pk'],
+    [s2.pqSig, concat(Uint8Array.of(0x09), rV.pqPk.subarray(1)), '33B wrong tag 0x09 pk'],
   ]) {
     const txLen = {
       version: 2,
@@ -266,7 +267,7 @@ test('Real FIPS 205 SLH-DSA-128s: Profile C N=840 Mode 1, N=100 Mode 2 & negativ
       : buildSighashBuilderSpendScript({
           digest: new Uint8Array(32),
           sighashBuilder: rV.sighashBuilder,
-          F: 1093,
+          F: 1087,
         });
     const unlock = isB
       ? concat(
@@ -282,7 +283,7 @@ test('Real FIPS 205 SLH-DSA-128s: Profile C N=840 Mode 1, N=100 Mode 2 & negativ
           pushBytes(redeem),
         )
       : concat(
-          pushBytes(new Uint8Array(1093)),
+          pushBytes(new Uint8Array(1087)),
           pushBytes(new Uint8Array()),
           pushBytes(rV.pqPk),
           pushBytes(dummySpend),

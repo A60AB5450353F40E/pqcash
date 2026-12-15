@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "specVersion": "6.0",
+  "specVersion": "7.0",
   "vmTarget": "BCH_2026_05",
   "vectors": [
     {

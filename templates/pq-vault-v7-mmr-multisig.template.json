@@ -1,7 +1,7 @@
 {
   "$schema": "https://libauth.org/schemas/wallet-template-v0.schema.json",
-  "description": "Standalone Scheme-Agnostic M-of-N MMR Proof-to-Peak Multisig Layer 2 Profile (v6.0): shares the immutable 62B v6.0 P2SH32/P2SH20 outer shell and 64B (105B wire) followers opted in via nSequence nibble 6 (bits 27..24 == 0xA, BIP68/OP_CSV compatible), authenticating M co-signer UTXO scriptPubKeys via domain-separated Merkle Mountain Range proof-to-peak verification against a flat SHA256(LE4(N_count) || peaks) commitment (enforcing nSequence nibble 6 == 0xA on leader spends to close follower-slot copying), paired with a 3B O(1) ms_witness_pin module for co-signer spend_scripts.",
-  "name": "Universal Post-Quantum Vault v6.0 — MMR M-of-N Multisig Profile",
+  "description": "Standalone Scheme-Agnostic M-of-N MMR Proof-to-Peak Multisig Layer 2 Profile (v7.0): shares the immutable 62B v5/v6/v7 P2SH32/P2SH20 outer shell and 64B (105B wire) followers opted in via nSequence nibble 6 (bits 27..24 == 0xA, BIP68/OP_CSV compatible), authenticating M co-signer UTXO scriptPubKeys via domain-separated Merkle Mountain Range proof-to-peak verification against a flat SHA256(LE4(N_count) || peaks) commitment (enforcing nSequence nibble 6 == 0xA on leader spends to close follower-slot copying), paired with a 3B O(1) ms_witness_pin module for co-signer spend_scripts.",
+  "name": "Universal Post-Quantum Vault v7.0 — MMR M-of-N Multisig Profile",
   "entities": {},
   "scenarios": {
     "debug_ms_leader": {
@@ -16,8 +16,8 @@
   "scripts": {
     "prevout_ms": {
       "lockingType": "p2sh32",
-      "name": "Layer 1: prevout_ms — Immutable v6.0 Shell (62B P2SH32 default / P2SH20 compat)",
-      "script": "// Identical immutable 62B v6.0 outer shell (nSequence bits 27..24 == 0xA aggregation opt-in).\n// Default 'p2sh32' (~128-bit quantum preimage); 'p2sh20' (~80-bit Grover) requires sole ownership or a multi-party commit-reveal setup ceremony.\n//   Follower (depth = 1): [leader_idx] (leader nSeq[27:24] == 0xA, self nSeq[27:24] != 0xA) -> 64B unlock (105B wire)\n//   Leader   (depth > 1): [sib_{M-1}, proof_{M-1}, leaf_{M-1}, ..., sib_0, proof_0, leaf_0, mmr_blob, router_ms]\nOP_DEPTH OP_1SUB OP_IF\n  OP_DUP OP_SHA256 param_router_ms_hash OP_EQUALVERIFY\n  <0> OP_DEFINE <0> OP_INVOKE\nOP_ELSE\n  OP_INPUTINDEX\n  OP_BEGIN\n    OP_DUP OP_UTXOBYTECODE OP_TOALTSTACK\n    OP_INPUTSEQUENCENUMBER <24> OP_RSHIFTNUM <16> OP_MOD <10> OP_NUMEQUAL\n  OP_UNTIL\n  OP_FROMALTSTACK OP_FROMALTSTACK OP_EQUAL\nOP_ENDIF"
+      "name": "Layer 1: prevout_ms — Immutable Outer Shell (62B P2SH32 default / P2SH20 compat)",
+      "script": "// Identical immutable 62B outer shell (nSequence bits 27..24 == 0xA aggregation opt-in).\n// Default 'p2sh32' (~128-bit quantum preimage); 'p2sh20' (~80-bit Grover) requires sole ownership or a multi-party commit-reveal setup ceremony.\n//   Follower (depth = 1): [leader_idx] (leader nSeq[27:24] == 0xA, self nSeq[27:24] != 0xA) -> 64B unlock (105B wire)\n//   Leader   (depth > 1): [sib_{M-1}, proof_{M-1}, leaf_{M-1}, ..., sib_0, proof_0, leaf_0, mmr_blob, router_ms]\nOP_DEPTH OP_1SUB OP_IF\n  OP_DUP OP_SHA256 param_router_ms_hash OP_EQUALVERIFY\n  <0> OP_DEFINE <0> OP_INVOKE\nOP_ELSE\n  OP_INPUTINDEX\n  OP_BEGIN\n    OP_DUP OP_UTXOBYTECODE OP_TOALTSTACK\n    OP_INPUTSEQUENCENUMBER <24> OP_RSHIFTNUM <16> OP_MOD <10> OP_NUMEQUAL\n  OP_UNTIL\n  OP_FROMALTSTACK OP_FROMALTSTACK OP_EQUAL\nOP_ENDIF"
     },
     "router_ms": {
       "name": "Layer 2: MMR M-of-N Multisig Router (144B for M <= 5, 145B for 6 <= M <= 42, Fn <0>)",

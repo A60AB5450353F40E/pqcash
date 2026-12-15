@@ -24,7 +24,11 @@ import {
   s16Hash,
   validateMode2CashTokensPolicy,
 } from '../src/sighash-pqv.mjs';
-import { bindOutpoint, slhKeygenFromSeed48 } from '../src/slhdsa.mjs';
+import {
+  bindOutpoint,
+  slhKeygenFromSeed48,
+  tagSlhdsaPk,
+} from '../src/slhdsa.mjs';
 import { loadVaultTemplate } from '../src/templates.mjs';
 import { makeInput, plainOut, verifyTransaction } from './helpers.mjs';
 
@@ -191,15 +195,15 @@ test('vectors/mmr-multisig.json: MMR accumulators, proofs & CashVM spend parity'
 test('vectors/vault-profiles.json: Profiles A/B/C compilation & 69B outpoint binding', () => {
   const data = readVec('vault-profiles.json');
   assert.equal(
-    hex(slhKeygenFromSeed48(unhex(data.keys.mainPqSeed48)).publicKey),
+    hex(tagSlhdsaPk(slhKeygenFromSeed48(unhex(data.keys.mainPqSeed48)).publicKey)),
     data.keys.pqPk,
   );
   assert.equal(
-    hex(slhKeygenFromSeed48(unhex(data.keys.escPqSeed48)).publicKey),
+    hex(tagSlhdsaPk(slhKeygenFromSeed48(unhex(data.keys.escPqSeed48)).publicKey)),
     data.keys.escPk,
   );
   assert.equal(
-    hex(concat(unhex(data.keys.secpPk), Uint8Array.of(0x08), unhex(data.keys.pqPk))),
+    hex(concat(unhex(data.keys.secpPk), unhex(data.keys.pqPk))),
     data.keys.compoundPk,
   );
 

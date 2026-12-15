@@ -1,7 +1,7 @@
-# Universal Post-Quantum Vault v6.0 — MMR Delegated Multisig Specification
+# Universal Post-Quantum Vault v7.0 — MMR Delegated Multisig Specification
 
-Status: Specification Freeze (v6.0, pending external verification)
-Template: ../templates/pq-vault-v6-mmr-multisig.template.json
+Status: Specification Freeze (v7.0, pending external verification)
+Template: ../templates/pq-vault-v7-mmr-multisig.template.json
 Reference Implementation: ../src/mmr.mjs
 
 ## 1. Delegated Authorization Model
@@ -51,7 +51,7 @@ Because `N` is encoded explicitly as a 4-byte unsigned/positive `LE4` prefix (`1
     - `144` bytes for `1 <= M <= 5` (`param_entry_depth <= 16`, 1-byte `OP_1..OP_16`).
     - `145` bytes for `6 <= M <= 42` (`17 <= param_entry_depth <= 127`, 2-byte push).
     - `146` bytes for `M >= 43` (3-byte push).
-- Normalized pattern fingerprint: `0x516e589ca40a5023d3754f5b7a02ca3b48b6f0917f68217a4272050155a20cfb` (pinned in `templates/v6-bytecode-manifest.json`).
+- Normalized pattern fingerprint: `0x516e589ca40a5023d3754f5b7a02ca3b48b6f0917f68217a4272050155a20cfb` (pinned in `templates/v7-bytecode-manifest.json`).
 
 ### 3.2. Unlocking Stack ABI
 

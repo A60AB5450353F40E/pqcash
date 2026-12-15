@@ -1,12 +1,12 @@
-# Universal Post-Quantum Vault v6.0 — Security Model and Cryptographic Analysis
+# Universal Post-Quantum Vault v7.0 — Security Model and Cryptographic Analysis
 
-Status: Specification Freeze (v6.0, pending external verification)
+Status: Specification Freeze (v7.0, pending external verification)
 
 ## 1. Primitive Security Taxonomy
 
-To avoid conflating NIST post-quantum security categories, ideal-hash query bounds, and composed protocol guarantees, v6.0 classifies underlying primitives as follows:
+To avoid conflating NIST post-quantum security categories, ideal-hash query bounds, and composed protocol guarantees, v7.0 classifies underlying primitives as follows:
 
-| Primitive / Construction | Role in v6.0 | Classical Assumption / Generic Bound | Quantum Assumption / Generic Bound |
+| Primitive / Construction | Role in v7.0 | Classical Assumption / Generic Bound | Quantum Assumption / Generic Bound |
 | --- | --- | --- | --- |
 | FIPS 205 Pure SLH-DSA-SHA2-128s | Layer 2 PQ CDS signature | NIST Security Category 1 (~128-bit classical EUF-CMA) | NIST Security Category 1 (hash-based EUF-CMA) |
 | secp256k1 BCH Schnorr | Profile A main & Profile B hybrid hedge | ~128-bit ECDLP / Schnorr EUF-CMA | Broken by Shor's algorithm (0-bit PQ secrecy) |
@@ -76,7 +76,7 @@ Modeling `H = SHA256` as an ideal random oracle over 97-byte inputs `r (32B) || 
 
 ## 4. Conditional End-to-End Unforgeability Summary
 
-Under the wallet and signer obligations of `spec/signing-policy.md` (and `spec/mmr-multisig.md` for `router_ms`), authorizing an unintended transaction effect from a `P2SH32` v6.0 vault requires at least one of:
+Under the wallet and signer obligations of `spec/signing-policy.md` (and `spec/mmr-multisig.md` for `router_ms`), authorizing an unintended transaction effect from a `P2SH32` v7.0 vault requires at least one of:
 
 1. **Commitment preimage/collision break:** Finding a second preimage (or setup-time collision in interactive multi-party flows) on `P2SH32`, `leader_router_hash`, `bh`, `param_b_root`, `param_mmr_hash`, or `SHA256(spend_script)`.
 2. **Signature forgery:**
@@ -100,7 +100,7 @@ Mode 2 eliminates the classical `OP_CHECKSIG` transaction-signature gadget (`cs_
 
 ## 6. Proposed Double-Spend Proof Extension (DSP v2) — Semantics
 
-Because v6.0 vaults do not execute top-level `OP_CHECKSIG` inside `prevout_*`, standard `dsproof-beta` nodes do not emit proofs automatically. A proposed v6.0-aware DSP v2 verifier MUST distinguish **conflicting transaction commitments** from benign signature re-randomization:
+Because v7.0 vaults do not execute top-level `OP_CHECKSIG` inside `prevout_*`, standard `dsproof-beta` nodes do not emit proofs automatically. A proposed v7.0-aware DSP v2 verifier MUST distinguish **conflicting transaction commitments** from benign signature re-randomization:
 
 1. **Exact bytecode matching:** DSP verifiers MUST match the exact 6-byte prefix and 24-byte suffix of `prevout_*` (plus `P2SH32`/`P2SH20` hash equality on disputed outpoint `U`) and exact canonical router/spend-script templates—never push-stripped pattern fingerprints.
 2. **Conflict requirement (`digest_1 != digest_2`):** Two valid branch-CDS authentications over `(SHA256(spend_script_1) || U_37B)` and `(SHA256(spend_script_2) || U_37B)` constitute a double-spend proof ONLY when the extracted transaction commitments differ (`mid_1 != mid_2` in Mode 1, `sighash_digest_1 != sighash_digest_2` in Mode 2, or differing committed transaction effects across distinct spend-script templates), preventing hedged SLH-DSA re-rolls (`R_1 != R_2` on the identical `spend_script`), filler-length changes on the same transaction commitment, or quantum `secp_tx_sig`-only TXID mutations on the same `mid` from raising false double-spend alerts.

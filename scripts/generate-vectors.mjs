@@ -25,7 +25,11 @@ import {
   s16Hash,
   validateMode2CashTokensPolicy,
 } from '../src/sighash-pqv.mjs';
-import { bindOutpoint, slhKeygenFromSeed48 } from '../src/slhdsa.mjs';
+import {
+  bindOutpoint,
+  slhKeygenFromSeed48,
+  tagSlhdsaPk,
+} from '../src/slhdsa.mjs';
 import { loadVaultTemplate } from '../src/templates.mjs';
 
 const OUT_DIR = new URL('../vectors/', import.meta.url);
@@ -535,7 +539,7 @@ const mkInp = (tag, vout = 0, sequenceNumber = SEQ_FINAL) => ({
 
   writeJson('sighash-pqv-v5.json', {
     schemaVersion: 1,
-    specVersion: '6.0',
+    specVersion: '7.0',
     digestVersion: 'PQV-SH-5.0',
     domainHex: hex(PQV_SIGHASH_DOMAIN),
     hashByteOrder: 'wire (VM introspection order; reverse of display txid)',
@@ -603,7 +607,7 @@ const mkInp = (tag, vout = 0, sequenceNumber = SEQ_FINAL) => ({
 
   writeJson('mmr-multisig.json', {
     schemaVersion: 1,
-    specVersion: '6.0',
+    specVersion: '7.0',
     vmTarget: 'BCH_2026_05',
     vectors: [
       buildMmrVec('1-of-1', 1, s1, [{ leafIdx: 0, sibIdx: 2 }]),
@@ -639,21 +643,21 @@ const mkInp = (tag, vout = 0, sequenceNumber = SEQ_FINAL) => ({
 // 3. vectors/vault-profiles.json
 // ============================================================================
 {
-  const secpPriv = sha256(new TextEncoder().encode('pq-vault-v6-vector-secp'));
+  const secpPriv = sha256(new TextEncoder().encode('pq-vault-v7-vector-secp'));
   const secpPk = libauth.secp256k1.derivePublicKeyCompressed(secpPriv);
   assert.ok(secpPk instanceof Uint8Array);
 
   const mainSeed48 = concat(
-    sha256(new TextEncoder().encode('pq-vault-v6-vector-main-1')),
-    sha256(new TextEncoder().encode('pq-vault-v6-vector-main-2')).subarray(0, 16),
+    sha256(new TextEncoder().encode('pq-vault-v7-vector-main-1')),
+    sha256(new TextEncoder().encode('pq-vault-v7-vector-main-2')).subarray(0, 16),
   );
   const escSeed48 = concat(
-    sha256(new TextEncoder().encode('pq-vault-v6-vector-esc-1')),
-    sha256(new TextEncoder().encode('pq-vault-v6-vector-esc-2')).subarray(0, 16),
+    sha256(new TextEncoder().encode('pq-vault-v7-vector-esc-1')),
+    sha256(new TextEncoder().encode('pq-vault-v7-vector-esc-2')).subarray(0, 16),
   );
-  const pqPk = slhKeygenFromSeed48(mainSeed48).publicKey;
-  const escPk = slhKeygenFromSeed48(escSeed48).publicKey;
-  const compoundPk = concat(secpPk, Uint8Array.of(0x08), pqPk);
+  const pqPk = tagSlhdsaPk(slhKeygenFromSeed48(mainSeed48).publicKey);
+  const escPk = tagSlhdsaPk(slhKeygenFromSeed48(escSeed48).publicKey);
+  const compoundPk = concat(secpPk, pqPk);
 
   const comp = libauth.walletTemplateToCompilerBCH({
     ...rawVault,
@@ -711,7 +715,7 @@ const mkInp = (tag, vout = 0, sequenceNumber = SEQ_FINAL) => ({
 
   writeJson('vault-profiles.json', {
     schemaVersion: 1,
-    specVersion: '6.0',
+    specVersion: '7.0',
     vmTarget: 'BCH_2026_05',
     warning: 'Deterministic test keys only — NEVER use for funded wallets.',
     keys: {
