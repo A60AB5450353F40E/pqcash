@@ -1,0 +1,27 @@
+{
+  "name": "pq-vault-v6",
+  "version": "6.0.0",
+  "private": true,
+  "type": "module",
+  "license": "MIT-0",
+  "engines": {
+    "node": ">=22.0.0"
+  },
+  "scripts": {
+    "check": "node scripts/check-bytecode.mjs",
+    "test": "node --test test/*.test.mjs",
+    "test:fast": "node --test test/bytecode.test.mjs test/slhdsa-unit.test.mjs test/vectors.test.mjs test/vault-matrix.test.mjs test/mmr-multisig.test.mjs",
+    "test:slhdsa": "node --test test/vault-slhdsa.test.mjs",
+    "test:nist": "node --test test/nist-fips205.test.mjs",
+    "test:vectors": "node --test test/vectors.test.mjs",
+    "fetch:nist": "node scripts/fetch-nist-vectors.mjs",
+    "generate:vectors": "node scripts/generate-vectors.mjs",
+    "bench": "node bench/fan-in.mjs && node bench/mmr-multisig.mjs",
+    "bench:fan-in": "node bench/fan-in.mjs",
+    "bench:mmr": "node bench/mmr-multisig.mjs"
+  },
+  "dependencies": {
+    "@bitauth/libauth": "3.1.0-next.8",
+    "@noble/post-quantum": "0.5.4"
+  }
+}

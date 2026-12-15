@@ -1,0 +1,105 @@
+{
+  "specVersion": "6.0",
+  "vmTarget": "BCH_2026_05",
+  "shell": {
+    "len": 62,
+    "prefixHex": "748c6376a820",
+    "suffixHex": "880089008a67c06576c76bcb01188e60975a9c666c6c8768",
+    "patternFingerprint": "0x7afae434987b68c21a7f034ab3febe22fdcd0df6bc69249a24483da802035ad6",
+    "allowedLockingTypes": ["p2sh32", "p2sh20"]
+  },
+  "routers": {
+    "router_a": {
+      "template": "pq-vault-v6-slhdsa-128s.template.json",
+      "len": 105,
+      "patternFingerprint": "0x59a292a300b7d4415e7a6fd20e33d5f3a9a5d2a25a4bb2f54f134f7b2cd77a69"
+    },
+    "router_b": {
+      "template": "pq-vault-v6-slhdsa-128s.template.json",
+      "len": 69,
+      "patternFingerprint": "0xa70c16abd6af63d166c341d4a7908ec34b79e60089edbed5428852dc8e73f5a8"
+    },
+    "router_c": {
+      "template": "pq-vault-v6-slhdsa-128s.template.json",
+      "len": 62,
+      "patternFingerprint": "0x52b69c83293cc784e0a7b237d7be82448a62cce1339a9d3fd208ef23d98e8283"
+    },
+    "router_ms": {
+      "template": "pq-vault-v6-mmr-multisig.template.json",
+      "defaultM": 2,
+      "len": 144,
+      "patternFingerprint": "0x516e589ca40a5023d3754f5b7a02ca3b48b6f0917f68217a4272050155a20cfb"
+    }
+  },
+  "helpers": {
+    "wots_step_suffix": {
+      "template": "pq-vault-v6-slhdsa-128s.template.json",
+      "len": 7
+    },
+    "fn_merkle": {
+      "template": "pq-vault-v6-slhdsa-128s.template.json",
+      "len": 48
+    },
+    "fn_wots_pk": {
+      "template": "pq-vault-v6-slhdsa-128s.template.json",
+      "len": 121
+    }
+  },
+  "modules": {
+    "cs_cds_sighash": {
+      "template": "pq-vault-v6-slhdsa-128s.template.json",
+      "len": 12,
+      "sha256": "0x64d013573f8e8b80992a4976d398f6e91119d128e22bad29d5b54b647b65d097"
+    },
+    "hybrid_cds_prefix": {
+      "template": "pq-vault-v6-slhdsa-128s.template.json",
+      "len": 36,
+      "sha256": "0xfdf19b761ebb5a29a1edff6e1d40a9c5024cfb21232dd0c3c317ed8a23c8bbb2"
+    },
+    "s16_flush": {
+      "template": "pq-vault-v6-slhdsa-128s.template.json",
+      "len": 11,
+      "sha256": "0x10b4bfca83fc13da764f7784befb79d1d4259f16c79006a3464a49c6c1381b3c"
+    },
+    "tok_in_prefix": {
+      "template": "pq-vault-v6-slhdsa-128s.template.json",
+      "len": 32,
+      "sha256": "0x13d7c3c071f49869874958c06820c8e14e029c2d608fd879042405237d5c789f"
+    },
+    "tok_out_prefix": {
+      "template": "pq-vault-v6-slhdsa-128s.template.json",
+      "len": 30,
+      "sha256": "0x5de41566341a9a71139533fa2510cbf08e6a896e370b0628eaad1b80f3e1a99e"
+    },
+    "sighash_builder": {
+      "template": "pq-vault-v6-slhdsa-128s.template.json",
+      "len": 270,
+      "sha256": "0x248f0deb8fec9fbf8c8fac8fe5027d62eaf523ea844e74b832124c5fb653ac67"
+    },
+    "slhdsa_init": {
+      "template": "pq-vault-v6-slhdsa-128s.template.json",
+      "len": 253,
+      "sha256": "0xef8bbab580a66adcab9895077ae96d2d56347ec4681f2d07e607307b47d959b8"
+    },
+    "slhdsa_cds_core": {
+      "template": "pq-vault-v6-slhdsa-128s.template.json",
+      "len": 317,
+      "sha256": "0x09403295963bc086e4a873e239773bca8f43ec4158d9772c11a01f5fd3e2bf0c"
+    },
+    "slhdsa_cds": {
+      "template": "pq-vault-v6-slhdsa-128s.template.json",
+      "len": 570,
+      "sha256": "0xe184f0a42cfd1f1068a1af900fda0119bd558be5f5ee48b750adee0a218e4518"
+    },
+    "hybrid_cds": {
+      "template": "pq-vault-v6-slhdsa-128s.template.json",
+      "len": 607,
+      "sha256": "0x0aabbbe6bd23699d02c7654f0be9f73134e01612bc413b3271f82695a7da55ed"
+    },
+    "ms_witness_pin": {
+      "template": "pq-vault-v6-mmr-multisig.template.json",
+      "len": 3,
+      "sha256": "0xaea49c36e618ff805098f2a55b16bae7d6f8ff16088fe1cf31410585c250001a"
+    }
+  }
+}
