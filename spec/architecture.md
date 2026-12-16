@@ -113,7 +113,7 @@ OP_OVER OP_CHECKSIGVERIFY
 OP_CHECKDATASIGVERIFY
 ```
 
-`spend_script_cs_cds` verifies non-malleable VM budget filler `<0> <F> OP_NUM2BIN OP_EQUALVERIFY` (when `F > 0`), pushes `<mid (32B)>`, `<ht (1B)>`, and `<secp_pk (33B)>` (persistent `secp_pk` on Profile B Hybrid, or a fresh throwaway ephemeral public key `P_eph` on Profile C and Escape branches), defines `cs_cds_sighash` at `Fn <3>`, and invokes `<3>`.
+`spend_script_cs_cds` verifies non-malleable VM budget filler `<0> <F> OP_NUM2BIN OP_EQUALVERIFY` (when `F > 0`), pushes `<mid (32B)>`, `<ht (1B)>`, and `<secp_pk (33B)>` (a fresh throwaway ephemeral public key `P_eph` across all profiles—including Profile B Hybrid, where persistent `secp_pk` is already verified in Layer 2—locking Mode 1 target count to `q = 1`), defines `cs_cds_sighash` at `Fn <3>`, and invokes `<3>`.
 
 Because `OP_CHECKSIGVERIFY` evaluates inside `Fn <3>`, `activeBytecode` (`scriptCode`) is always the constant 12-byte `cs_cds_sighash`, avoiding hash circularity and yielding constant leader Script execution cost with respect to follower count (while serialized transaction size and native sighash preimage hashing remain linear in transaction size).
 
@@ -130,7 +130,7 @@ Specified normatively in `spec/sighash-v5.md`. Executes zero elliptic-curve oper
 ### 5.3. Forward Upgrade Path
 
 - `OP_SIGHASH`: Already-funded dormant v7.0 UTXOs can replace `cs_cds_sighash` or `sighash_builder` inside `spend_script` at spend time with native `OP_SIGHASH` opcodes once activated, requiring zero UTXO migration.
-- `CHIP-2026-06`: Newly created vaults keep the exact same Layer 1 shell, Layer 2 routers, Layer 3 `spend_script`s, and `33B`/`66B` `0x08`-tagged public-key encodings—replacing the `604B` `hybrid_cds` Script body with a 1-byte native `OP_CHECKDATASIG` (`0xba`) opcode and `F = 0` (signing `SHA256(msg_69B)` per CHIP-2026-06 §3; standalone atomic `0x08` keys adopt `0xba` once permitted by a future policy relaxation).
+- `CHIP-2026-06`: Newly created vaults keep the exact same Layer 1 shell, Layer 2 routers, Layer 3 `spend_script`s, and `33B`/`66B` `0x08`-tagged public-key encodings—replacing the `604B` `hybrid_cds` Script body with a 1-byte native `OP_CHECKDATASIG` (`0xba`) opcode and `F = 0` (signing `SHA256(msg_69B)` on both legs per CHIP-2026-06 §3, which is Pure SLH-DSA over a 32-byte digest rather than FIPS 205 HashSLH-DSA Algorithms 24/25; standalone atomic `0x08` keys adopt `0xba` once permitted by a future policy relaxation). **Lookalike-wire warning:** Because `rev7.0` Script `hybrid_cds` and proposed native `CHIP-2026-06` `OP_CHECKDATASIG` share identical `66B` `compound_pk` and `7,921B` `compound_sig` layouts while hashing the SLH-DSA leg differently (raw `msg_69B` vs. `SHA256(msg_69B)`) and differing in empty-signature/tag error precedence, wallets MUST select signing behavior strictly from the committed verifier digest / manifest record—never from public-key or signature byte shapes alone.
 
 ## 6. Cryptographic Plug-In Interface and Function Namespace
 

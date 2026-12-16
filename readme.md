@@ -1,7 +1,7 @@
 # Universal Post-Quantum Vault Architecture and SLH-DSA-SHA2-128s Verifier in Bitcoin Cash Script
 
     Author: bitcoincashautist
-    Last Edit Date: 2026-12-15 (revision 7.0 — Specification Freeze, pending external verification)
+    Last Edit Date: 2026-12-16 (revision 7.0.1 — Reference & Policy Hardening; Bytecode Frozen at rev7.0)
 
 **Abstract.** We present a three-layer post-quantum (PQ) vault architecture executable in pure Bitcoin Cash Script using the May 2025 and May 2026 virtual-machine upgrades (`BCH_2026_05`), requiring no additional consensus changes and preserving an offline spend-time upgrade path to future native opcodes such as `OP_SIGHASH` and `CHIP-2026-06`.
 
@@ -186,6 +186,7 @@ Full threat modeling, the Mode 1 algebraic reduction (`Lemma 1` / `Theorem 1`), 
 
 | Revision | Principal Achievement | Key Changes & Historical Artifacts |
 | --- | --- | --- |
+| rev7.0.1 | Reference & signer-policy hardening (zero bytecode changes) | Incorporates review findings from `mainnet_pat`: fixed positive sign-bit overflow check in `src/encoding.mjs` `num2bin()`; unified Mode 1 on fresh discarded `P_eph` (`q = 1`) across all profiles including Profile B Hybrid; mandated `ht = 0x61` (`SIGHASH_UTXOS`) for aggregating spends; added `0x08` branch-burn / manifest-pinning & `CHIP-2026-06` lookalike-wire warnings and sharpened QROM conditioning bound in `spec/`. Identical `templates/` and `vectors/` to `rev7.0` |
 | rev7.0 | CHIP-2026-06 `0x08`-tagged PQ plug-ins | Moved `0x08` scheme-tag check from `hybrid_cds_prefix` (`36B+1B -> 29B`, pure `3 -> 3`) into `slhdsa_cds_core` (`317B -> 322B`, `slhdsa_cds` `575B`, `33B` `0x08 \|\| PK.seed \|\| PK.root` keys across all profiles); `hybrid_cds` shrunk `607B -> 604B` (`-3B`); shell/router templates and Layer 3 modules unchanged from `rev6.0` (new `bh` commitments yield new addresses; `rev6.0` UTXOs remain spendable via `rev6.0` templates); all 7 aggregated BCH + CashTokens spend paths verified live on mainnet ([A Classical](https://bchexplorer.cash/tx/3971ab1aa8144c673b054959f1cc681e97dc237051fd2cfecf8316d4fcabeab2) · [A Escape](https://bchexplorer.cash/tx/9d8fed13cba7e228ba361d14b5dff1c78def936a278d104f2a42da50b9081eb6) · [B Hybrid](https://bchexplorer.cash/tx/31285398c36d000a10631f3263bd0152a07ce9c3848dcac2f70a6a3577255d3f) · [B Escape](https://bchexplorer.cash/tx/7974306228c486791d42f0d162a092ac43c0434661e2c94f5e1082205314cdc7) · [C Mode 1](https://bchexplorer.cash/tx/c080a2b71af630e22a911a7e183fa670fd29c6482f32fd38f0a172a7959f4638) · [C Mode 2](https://bchexplorer.cash/tx/ad13d2bd1c767b899248610736200c9b11004319cb5856fa800f23696c7bf3d7) · [MMR 2-of-3](https://bchexplorer.cash/tx/9570ec07e0bb65ebc5cf4fc67357e9cf8875a4f302662fbf187df35cc8eb5bc1)) |
 | rev6.0 | Protocol freeze & reproducible verification | Hardened `router_ms` (`144B`/`145B` w/ `0xA` leader guard) + `3B` O(1) `ms_witness_pin`; single-owner bytecode 100% compatible with `rev5.0`; modular `spec/`, `src/`, bytecode manifest, executable Mode 2 policy, NIST ACVP FIPS 205 & static cross-language `vectors/` |
 | rev5.0 | Generalized `nSequence` aggregation & optimization | `62B` shell w/ `nSequence` nibble-6 (`0xA`) followers (`64B` / `105B` wire, `5,376` `opCost`); unified `A/B/C` routers (`105B`/`69B`/`62B`) & `69B` outpoint-pinned CDS; optimized `570B` `slhdsa_cds`, `12B` `cs_cds_sighash`, `270B` `'PQV-SH\x05\x00'` `sighash_builder` |
@@ -200,7 +201,7 @@ Full threat modeling, the Mode 1 algebraic reduction (`Lemma 1` / `Theorem 1`), 
 
 ## Acknowledgments
 
-This work builds directly on `mainnet_pat`'s pioneering first mainnet SPHINCS+ verifier for Bitcoin Cash and production [PQVault](https://pqvault.cash) formal verification effort, on `CHIP-2026-06: Post-Quantum and Hybrid Signatures`'s compound wire format, and on `bitjson`'s CashVM introspection aggregation and signed-script insights in [Quantumroot](https://blog.bitjson.com/quantumroot/). Thanks to the Bitcoin Cash VM upgrade authors for targeted VM limits, BigInt arithmetic, bounded loops, functions, bitwise operations, and P2S standardness.
+This work builds directly on `mainnet_pat`'s pioneering first mainnet SPHINCS+ verifier for Bitcoin Cash, production [PQVault](https://pqvault.cash) formal verification effort, and `rev7.0` peer review, on `CHIP-2026-06: Post-Quantum and Hybrid Signatures`'s compound wire format, and on `bitjson`'s CashVM introspection aggregation and signed-script insights in [Quantumroot](https://blog.bitjson.com/quantumroot/). Thanks to the Bitcoin Cash VM upgrade authors for targeted VM limits, BigInt arithmetic, bounded loops, functions, bitwise operations, and P2S standardness.
 
 ## References
 

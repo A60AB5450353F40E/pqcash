@@ -22,6 +22,7 @@ On-chain Script enforces structural and cryptographic verification of individual
     - When spending classically (`sel = <1>`), wallets MUST sweep all existing UTXOs locked to that `scriptPubKey` in the same transaction (via follower aggregation), send change to a fresh address, and mark the spent address burned against future deposits.
     - HD wallets MUST derive a distinct `esc_pk` per address index so that `param_esc_branch_hash` revealed inside `router_a` during classical spends cannot correlate addresses.
     - If a Profile A address receives funds after `secp_pk` has already been revealed, wallets MUST treat those UTXOs as classical-only until swept to a fresh address.
+    - **Stateful concealment caveat:** Although `SLH-DSA` itself is stateless, Profile A's post-quantum guarantee depends on off-chain `secp_pk` concealment state that a seed backup alone cannot recover (e.g., an unbroadcast, rejected, or reorged classical transaction, or a spend from a second device). Deployments requiring purely seed-stateless multi-device recovery SHOULD default to Profile B or Profile C.
 2. **Profile B (`router_b`) — Hot/Cold Signer Isolation:**
     - For reusable addresses, `compound_pk` is public after the first hybrid spend (`sel = <1>`), while `esc_pk` and `esc_cds_body` remain hidden behind `esc_bh`.
     - Deployments using `esc_pk` as an implementation-bug or operational backup SHOULD keep `esc_sk` offline/air-gapped and isolated from the hot hybrid signing stack. Note that if both `main_pq` and `esc_pq` instantiate the same cryptographic primitive (`SLH-DSA-SHA2-128s`), the escape branch provides key and operational independence, not algorithmic diversity.
@@ -30,13 +31,19 @@ On-chain Script enforces structural and cryptographic verification of individual
 4. **Watch-Only Descriptors:**
     - Watch-only templates SHOULD embed precomputed 32-byte branch hashes (`param_secp_pk_hash`, `param_main_branch_hash`, `param_esc_branch_hash`, `param_c_branch_hash`) rather than raw dormant public keys.
 
+### 2.3. Address-Generation Safety, `0x08` Tagging, and Manifest Pinning
+
+1. **Silent branch-burn prevention (`rev6.0` vs. `rev7.0`):** Because `rev6.0` and `rev7.0` share identical `62B` outer shells and router structures, hashing an untagged `32B` SLH-DSA public key into `bh` alongside `rev7.0` `slhdsa_cds` (`575B`) compiles cleanly without error and permanently renders that branch unspendable.
+2. **Mandatory pre-funding checks:** Before displaying any funding address, vault creation software MUST (a) enforce a typed `33B` `0x08`-prefixed atomic PQ public-key representation (`len == 33 && pk[0] == 0x08`), (b) pin exact `templates/v7-bytecode-manifest.json` module digests and router fingerprints per stored vault record, and (c) execute an offline dry-run spend verification of every committed branch against the generated locking script.
+3. **No wire-shape inference:** Wallets MUST derive signing protocol behavior (e.g., `rev7.0` Script `hybrid_cds` over raw `msg_69B` vs. future native `CHIP-2026-06` `OP_CHECKDATASIG` over `SHA256(msg_69B)`) strictly from the pinned vault manifest / verifier commitment, never from `66B` public-key or `7,921B` signature byte lengths.
+
 ## 3. Aggregation and `nSequence` Construction Rules
 
 Implemented in `assertAggregationPolicy` (`src/vault.mjs`):
 
 1. **Single leader per `scriptPubKey`:** When consolidating `N > 1` UTXOs sharing the exact same `lockingBytecode`, the wallet MUST select at most ONE input as the leader (`nSequence` nibble 6 `== 0xA`, e.g., `0xfaffffff`) and MUST set nibble 6 `!= 0xA` (e.g., `0xffffffff`) on all `N - 1` followers. Emitting two `0xA` leaders for the same `scriptPubKey` allows third parties to malleate follower `leader_idx` pushes without invalidating signatures.
 2. **Full-transaction sighash mandatory when aggregating:** A signer MUST NOT sign any input whose `nSequence` has `(nSequence >> 24) & 0x0f == 0x0a` unless the signature commits to all transaction inputs and outputs:
-    - Mode 1 (`cs_cds_sighash`) and Profile A Classical: `ht` MUST be `0x61` (`SIGHASH_ALL | SIGHASH_FORKID | SIGHASH_UTXOS`, mandatory default) or `0x41` (`SIGHASH_ALL | SIGHASH_FORKID`, legacy fallback).
+    - Mode 1 (`cs_cds_sighash`) and Profile A Classical: `ht` MUST be `0x61` (`SIGHASH_ALL | SIGHASH_FORKID | SIGHASH_UTXOS`). Legacy `0x41` (which omits `hashUtxos`) MUST NOT be used for aggregating spends, preventing input-value and CashTokens substitution on hardware and multi-party signers.
     - Mode 2 (`sighash_builder`): always commits to all inputs, prevouts, and outputs.
 3. **Non-aggregating and partial-sighash spends:** For single-input spends (`N = 1`) or any partial sighash (`ANYONECANPAY`, `NONE`, `SINGLE`), the signer MUST verify `(curr.nSequence >> 24) & 0x0f != 0x0a` before signing so no unauthorized same-address follower can attach to the input.
 4. **`nLockTime` interaction:** Because `0xfaffffff != 0xffffffff` enables consensus `nLockTime` checks, standard wallets not intending a future locktime MUST set `tx.locktime = 0` (or `<= floor(HeightToTick(tip) / 600)` per `CHIP-2025-03`, which equals `tip_height` prior to activation; or `< MTP(tip)` for timestamp locktimes `>= 500,000,000`). Evaluating against the tip's tick `HeightToTick(tip)` rather than the candidate block's tick prevents 1-block inclusion delays on 600-tick grid boundaries.
@@ -48,14 +55,12 @@ Hardware and air-gapped signers MUST reconstruct `spend_script` (and verify the 
 ### 4.1. Mode 1 Pipeline (`cs_cds_sighash`)
 
 1. Validate Section 3 aggregation rules for `inputIndex`.
-2. Select `secp_pk`:
-    - Profile B Hybrid (`sel = <1>`): use the vault's persistent `secp_pk` from `compound_pk`.
-    - Profile C Pure-PQ or Profile A/B Escape: generate a fresh one-time keypair `(d_eph, P_eph)` from a CSPRNG (or a secret-keyed PRF bound to the transaction preimage) so target count `q = 1`.
+2. Generate a fresh one-time keypair `(d_eph, P_eph)` from a CSPRNG (or a secret-keyed PRF bound to the transaction preimage) across **all** profiles—including Profile B Hybrid (`sel = <1>`), where persistent `secp_pk` is already authenticated in Layer 2 over `msg_69B`—so Mode 1 target count is strictly `q = 1` on every spend and persistent `secp_sk` is never reused in Layer 3.
 3. Compute `mid = SHA256(BchSighashPreimage(tx, sourceOutputs, inputIndex, scriptCode = cs_cds_sighash, ht))` (BCH Replay-Protected Sighash with `SIGHASH_FORKID` and `CHIP-2022-02` CashTokens extensions).
-4. Produce 64-byte BCH Schnorr signature `secp_tx_sig` over message hash `SHA256(mid)` using `secp_sk` or `d_eph`. If using `d_eph`, zeroize/discard `d_eph` immediately after signing to prevent classical TXID re-signing if memory is later inspected.
+4. Produce 64-byte BCH Schnorr signature `secp_tx_sig` over message hash `SHA256(mid)` using `d_eph`, then zeroize/discard `d_eph` immediately after signing to prevent classical `secp_tx_sig` re-signing if memory is later inspected.
 5. Construct `spend_script`:
     ```text
-    [filler_check(F)] || <mid (32B)> || <ht (1B)> || <secp_pk (33B)>
+    [filler_check(F)] || <mid (32B)> || <ht (1B)> || <P_eph (33B)>
     || <cs_cds_sighash (12B)> <3> OP_DEFINE <3> OP_INVOKE || [optional_pins]
     ```
 6. Construct `msg_69B = SHA256(spend_script) || curr_txhash (32B) || LE5(curr_vout) (5B)`.
@@ -96,10 +101,10 @@ Because WOTS+ chain work varies with the randomized message digest (`mean = 4,31
 | Profile B Escape + Mode 2 | 1,046B (max) | 10,000B | +668 (N=1) .. +90 (N=247) | ~0.001% (N=1), ~2.3% (N=150), ~10% (N=200), ~49% (N=247) |
 | Profile C Pure-PQ + Mode 2 | 1,087B (max) | 10,000B | +668 (N=1) .. +90 (N=247) | ~0.001% (N=1), ~2.3% (N=150), ~10% (N=200), ~49% (N=247) |
 
-*(Mode 2 retry rates reflect the tighter of the two VM limits under normal-tail approximations with `sd ~ 159` hash iterations / `~129k` `opCost`: `hashLimit` dominates up to `N ~ 225`, whereas `opCostLimit` dominates near the mean-cost ceiling at `N = 245..247`, where projected `opCost` headroom drops to `+17.7k..+2.2k`.)*
+*(Mode 2 retry rates above assume BCH-only 1-output transactions and reflect the tighter of the two VM limits under normal-tail approximations with `sd ~ 159` hash iterations / `~129k` `opCost`: `hashLimit` dominates up to `N ~ 225`, whereas `opCostLimit` dominates near the mean-cost ceiling at `N = 245..247`, where projected `opCost` headroom drops to `+17.7k..+2.2k` (~0.027% of `opCostLimit`). `N = 247` is a mean-cost boundary, NOT a wallet guarantee; token-bearing inputs/outputs (`114B` records) and extra outputs reduce capacity proportionally. Wallets SHOULD enforce a conservative operational batch cap—e.g., `<= 100` BCH-only inputs or local CashVM preflight budget checks—when batching Mode 2 spends.)*
 
 If `extraSpendBytecode` (such as `ms_witness_pin`, 37B per pinned vault for `leader_idx <= 16`) is appended to `spend_script` on an `L = 10,000B`-capped spend, reduce `F` byte-for-byte so `L` stays `<= 10,000B`.
 
 ### 5.2. Local Retry Procedure
 
-If local `BCH_2026_05` evaluation exceeds `opCostLimit` or `hashLimit`, the signer MUST generate fresh hedged randomness `opt_rand` (FIPS 205 Algorithm 22 / randomized signing) to obtain an independent `R` and re-sign `msg_69B` (the underlying `spend_script` does not change). Deterministic `SLH-DSA` signing (`opt_rand = PK.seed`) MUST NOT be used on high-fan-in Mode 2 transactions where a fixed `(sk, msg_69B)` pair could deterministically land above the VM budget ceiling.
+If local `BCH_2026_05` evaluation exceeds `opCostLimit` or `hashLimit`, the signer MUST generate fresh hedged randomness `opt_rand` (FIPS 205 Algorithm 22 / randomized signing) to obtain an independent `R` and re-sign `msg_69B` (the underlying `spend_script` does not change). Using hedged signing here is a `rev7.0` CashVM-budget retry requirement (not a FIPS 205 security requirement): deterministic `SLH-DSA` signing (`opt_rand = PK.seed`) MUST NOT be used on high-fan-in Mode 2 transactions where a fixed `(sk, msg_69B)` pair could deterministically land above the VM budget ceiling.

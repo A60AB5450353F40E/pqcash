@@ -77,8 +77,8 @@ export const num2bin = (value, len) => {
     abs >>= 8n;
   }
   assert.equal(abs, 0n, `num2bin overflow for ${v} in ${len}B`);
+  assert.equal(out[len - 1] & 0x80, 0, `num2bin sign-bit overflow for ${v}`);
   if (neg) {
-    assert.equal(out[len - 1] & 0x80, 0, `num2bin sign-bit overflow for ${v}`);
     out[len - 1] |= 0x80;
   }
   return out;

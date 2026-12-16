@@ -77,9 +77,9 @@ export const assertAggregationPolicy = ({
   const currSeq = tx.inputs[inputIndex].sequenceNumber;
   if (!hasAggNibble(currSeq)) return;
 
-  if (ht !== null && ht !== 0x61 && ht !== 0x41) {
+  if (ht !== null && ht !== 0x61) {
     throw new Error(
-      `Aggregating leader requires full-TX sighash (0x61 or 0x41), got 0x${ht.toString(16)}`,
+      `Aggregating leader requires SIGHASH_ALL | SIGHASH_FORKID | SIGHASH_UTXOS (0x61), got 0x${ht.toString(16)}`,
     );
   }
 
@@ -336,6 +336,7 @@ export const createVaultSuite = (
     if (enforcePolicy) {
       assertAggregationPolicy({ tx, sourceOutputs, inputIndex, ht });
     }
+    const eph = deriveEphKey(0xec, inputIndex);
     const mid = computeBchSighashMid({
       tx,
       sourceOutputs,
@@ -343,11 +344,11 @@ export const createVaultSuite = (
       scriptCode: csCdsSighash,
       ht,
     });
-    const secpTxSig = signSchnorr(secpPriv, sha256(mid));
+    const secpTxSig = signSchnorr(eph.priv, sha256(mid));
     const spendScript = buildCsCdsSpendScript({
       mid,
       ht,
-      secpPk: secpPub,
+      secpPk: eph.pub,
       csCdsSighash,
       F,
       extraBytecode: extraSpendBytecode,

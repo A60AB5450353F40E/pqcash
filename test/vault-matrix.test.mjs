@@ -7,6 +7,7 @@ import {
   SEQ_FINAL,
   concat,
   hex,
+  num2bin,
   p2sh32,
   pushBytes,
   pushNum,
@@ -80,6 +81,7 @@ test('Profile A Classical: 0x61 agg/single, BIP68/CSV agg, 0x41, DER & 0x43', ()
     sourceOutputs: src,
     inputIndex: 0,
     ht: 0x41,
+    enforcePolicy: false,
   });
   tx41.inputs[1].unlockingBytecode = v.unlockFollower(v.redeemA, 0);
   verifyTransaction(tx41, src, 'A-classical-0x41-agg');
@@ -122,11 +124,17 @@ test('Profiles B & C: non-0 leader, partial sighash, S16 boundaries & P2SH20', (
   };
   const src = tx.inputs.map(() => plainOut(v.lockB));
   tx.inputs[0].unlockingBytecode = v.unlockFollower(v.redeemB, 1);
-  tx.inputs[1].unlockingBytecode = v.signBHybridCsCds({
+  const resB = v.signBHybridCsCds({
     tx,
     sourceOutputs: src,
     inputIndex: 1,
-  }).unlockingBytecode;
+  });
+  assert.equal(
+    hex(resB.spendScript).includes(hex(v.secpPub)),
+    false,
+    'Profile B Hybrid Mode 1 should use fresh ephemeral P_eph instead of persistent secpPub',
+  );
+  tx.inputs[1].unlockingBytecode = resB.unlockingBytecode;
   tx.inputs[2].unlockingBytecode = v.unlockFollower(v.redeemB, 1);
   verifyTransaction(tx, src, 'B-hybrid-non0-leader');
 
@@ -414,7 +422,7 @@ test('Mode 2 CashTokens signer refusal rules & wallet aggregation guards', () =>
     false,
   );
 
-  // Wallet signer refuses partial sighash with nSeq == 0xA and duplicate 0xA leaders
+  // Wallet signer refuses partial / non-UTXOS sighash (0x43, 0x41) with nSeq == 0xA and duplicate 0xA leaders
   assert.throws(() =>
     v.signBHybridCsCds({
       tx: {
@@ -426,6 +434,32 @@ test('Mode 2 CashTokens signer refusal rules & wallet aggregation guards', () =>
       sourceOutputs: [plainOut(v.lockB)],
       inputIndex: 0,
       ht: 0x43,
+    }),
+  );
+  assert.throws(() =>
+    v.signAClassical({
+      tx: {
+        version: 2,
+        locktime: 0,
+        inputs: [makeInput(8, 0, SEQ_AGG)],
+        outputs: [plainOut(destLock, 1000n)],
+      },
+      sourceOutputs: [plainOut(v.lockA)],
+      inputIndex: 0,
+      ht: 0x41,
+    }),
+  );
+  assert.throws(() =>
+    v.signBHybridCsCds({
+      tx: {
+        version: 2,
+        locktime: 0,
+        inputs: [makeInput(8, 0, SEQ_AGG)],
+        outputs: [plainOut(destLock, 1000n)],
+      },
+      sourceOutputs: [plainOut(v.lockB)],
+      inputIndex: 0,
+      ht: 0x41,
     }),
   );
   assert.throws(() =>
@@ -441,6 +475,16 @@ test('Mode 2 CashTokens signer refusal rules & wallet aggregation guards', () =>
       ht: 0x61,
     }),
   );
+
+  // num2bin enforces BCH OP_NUM2BIN sign-bit bounds for both positive and negative values
+  assert.equal(hex(num2bin((1n << 31n) - 1n, 4)), 'ffffff7f');
+  assert.equal(hex(num2bin(-(1n << 31n) + 1n, 4)), 'ffffffff');
+  assert.equal(hex(num2bin(-(1n << 31n), 5)), '0000008080');
+  assert.equal(hex(num2bin((1n << 63n) - 1n, 8)), 'ffffffffffffff7f');
+  assert.throws(() => num2bin(1n << 31n, 4));
+  assert.throws(() => num2bin(-(1n << 31n), 4));
+  assert.throws(() => num2bin(1n << 63n, 8));
+  assert.throws(() => num2bin(-(1n << 63n), 8));
 });
 
 test('Layer 1/2/3 negative & malleability matrix', () => {
