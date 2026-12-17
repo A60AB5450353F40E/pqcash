@@ -35,7 +35,7 @@ On-chain Script enforces structural and cryptographic verification of individual
 
 1. **Silent branch-burn prevention (`rev6.0` vs. `rev7.0`):** Because `rev6.0` and `rev7.0` share identical `62B` outer shells and router structures, hashing an untagged `32B` SLH-DSA public key into `bh` alongside `rev7.0` `slhdsa_cds` (`575B`) compiles cleanly without error and permanently renders that branch unspendable.
 2. **Mandatory pre-funding checks:** Before displaying any funding address, vault creation software MUST (a) enforce a typed `33B` `0x08`-prefixed atomic PQ public-key representation (`len == 33 && pk[0] == 0x08`), (b) pin exact `templates/v7-bytecode-manifest.json` module digests and router fingerprints per stored vault record, and (c) execute an offline dry-run spend verification of every committed branch against the generated locking script.
-3. **No wire-shape inference:** Wallets MUST derive signing protocol behavior (e.g., `rev7.0` Script `hybrid_cds` over raw `msg_69B` vs. future native `CHIP-2026-06` `OP_CHECKDATASIG` over `SHA256(msg_69B)`) strictly from the pinned vault manifest / verifier commitment, never from `66B` public-key or `7,921B` signature byte lengths.
+3. **No wire-shape inference:** Wallets MUST derive signing protocol behavior (e.g., `rev7.0` Script `hybrid_cds` over raw `msg_69B` vs. future native `CHIP-2026-06_PQGS` `OP_CHECKDATASIG` over `SHA256(msg_69B)`) strictly from the pinned vault manifest / verifier commitment, never from `66B` public-key or `7,921B` signature byte lengths.
 
 ## 3. Aggregation and `nSequence` Construction Rules
 

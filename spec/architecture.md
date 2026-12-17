@@ -129,8 +129,8 @@ Specified normatively in `spec/sighash-v5.md`. Executes zero elliptic-curve oper
 
 ### 5.3. Forward Upgrade Path
 
-- `OP_SIGHASH`: Already-funded dormant v7.0 UTXOs can replace `cs_cds_sighash` or `sighash_builder` inside `spend_script` at spend time with native `OP_SIGHASH` opcodes once activated, requiring zero UTXO migration.
-- `CHIP-2026-06`: Newly created vaults keep the exact same Layer 1 shell, Layer 2 routers, Layer 3 `spend_script`s, and `33B`/`66B` `0x08`-tagged public-key encodings—replacing the `604B` `hybrid_cds` Script body with a 1-byte native `OP_CHECKDATASIG` (`0xba`) opcode and `F = 0` (signing `SHA256(msg_69B)` on both legs per CHIP-2026-06 §3, which is Pure SLH-DSA over a 32-byte digest rather than FIPS 205 HashSLH-DSA Algorithms 24/25; standalone atomic `0x08` keys adopt `0xba` once permitted by a future policy relaxation). **Lookalike-wire warning:** Because `rev7.0` Script `hybrid_cds` and proposed native `CHIP-2026-06` `OP_CHECKDATASIG` share identical `66B` `compound_pk` and `7,921B` `compound_sig` layouts while hashing the SLH-DSA leg differently (raw `msg_69B` vs. `SHA256(msg_69B)`) and differing in empty-signature/tag error precedence, wallets MUST select signing behavior strictly from the committed verifier digest / manifest record—never from public-key or signature byte shapes alone.
+- `CHIP-2026-06_OSH` (`OP_SIGHASH`): Already-funded dormant v7.0 UTXOs can replace `cs_cds_sighash` or `sighash_builder` inside `spend_script` at spend time with native `OP_SIGHASH` opcodes once activated, requiring zero UTXO migration.
+- `CHIP-2026-06_PQGS`: Newly created vaults keep the exact same Layer 1 shell, Layer 2 routers, Layer 3 `spend_script`s, and `33B`/`66B` `0x08`-tagged public-key encodings—replacing the `604B` `hybrid_cds` Script body with a 1-byte native `OP_CHECKDATASIG` (`0xba`) opcode and `F = 0` (signing `SHA256(msg_69B)` on both legs per `CHIP-2026-06_PQGS` §3, which is Pure SLH-DSA over a 32-byte digest rather than FIPS 205 HashSLH-DSA Algorithms 24/25; standalone atomic `0x08` keys adopt `0xba` once permitted by a future policy relaxation). **Lookalike-wire warning:** Because `rev7.0` Script `hybrid_cds` and proposed native `CHIP-2026-06_PQGS` `OP_CHECKDATASIG` share identical `66B` `compound_pk` and `7,921B` `compound_sig` layouts while hashing the SLH-DSA leg differently (raw `msg_69B` vs. `SHA256(msg_69B)`) and differing in empty-signature/tag error precedence, wallets MUST select signing behavior strictly from the committed verifier digest / manifest record—never from public-key or signature byte shapes alone.
 
 ## 6. Cryptographic Plug-In Interface and Function Namespace
 
@@ -138,7 +138,7 @@ Every `cds_body` registered at `Fn <1>` MUST satisfy five invariants:
 
 1. Arity `(3 -> 1)`: consumes `[sig, msg, pk]` and leaves `[valid (bool)]` without disturbing deeper stack items.
 2. Strict `NULLFAIL` ordering: checks `len(sig) == 0` BEFORE validating `pk` length; returns `<0>` iff `len(sig) == 0` and aborts execution on any non-empty invalid signature, malformed key, or length mismatch.
-3. Internal scheme-tag and length checks: validates its own leading `CHIP-2026-06` scheme type byte (e.g., `0x08`) and exact expected `sig` and `pk` byte lengths on the non-empty branch.
+3. Internal scheme-tag and length checks: validates its own leading `CHIP-2026-06_PQGS` scheme type byte (e.g., `0x08`) and exact expected `sig` and `pk` byte lengths on the non-empty branch.
 4. Altstack hygiene: leaves the altstack identical to its pre-call state on every non-aborting path.
 5. Function table isolation: MUST NOT define function IDs `<0>..<5>` (`0x`, `0x01..0x05`).
 
