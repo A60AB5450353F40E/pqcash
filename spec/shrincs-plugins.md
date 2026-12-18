@@ -87,6 +87,22 @@ Reproduced by `node bench/shrincs.mjs` (BCH-only `P2SH32` inputs, 1 `P2SH32` out
 
 *(As in `SLH-DSA-128s`, `0xf2` Mode 2's mean-cost ceiling around `N ~ 435-465` is bounded by `opCostLimit`, and hedged signing retries apply near the boundary; `0xf1` stateful is fixed-work and never requires VM-budget retries.)*
 
+### 4.3. Mainnet Verification Transactions (`rev7.1`)
+
+All 9 `rev7.1` SHRINCS spend paths (Profiles A Escape, B Hybrid `UXMSS`/`BXMSS` & Escape, B Plain `UXMSS` & Escape, C Mode 1/2, and `2-of-3` MMR multisig with stateful `0xf1` co-signers and `3B` `ms_witness_pin`) were executed live on Bitcoin Cash mainnet as a chained sequence of aggregated (`0xfaffffff` leader + `0xffffffff` follower) mixed BCH + CashTokens `P2SH32` spends via `scripts/matrix-demo-tx.mjs`:
+
+| Profile & Path | Layer 3 Binding Mode | Token Input | Mainnet TX |
+| --- | --- | --- | --- |
+| Profile A Escape (`0xf2` stateless) | Mode 2 `sighash_builder` (0-CS, `F=500`) | Leader (#0) | [`9c368372...8b6dc`](https://bchexplorer.cash/tx/9c368372466d8e60ae706e39dbe35dfad07329d025cdc119d4918feb1468b6dc) |
+| Profile B Hybrid (`secp AND 0xf1` UXMSS `D=1`) | Mode 1 `cs_cds_sighash` (`F=0`) | Follower (#1) | [`1bf5d3f7...03211`](https://bchexplorer.cash/tx/1bf5d3f7382ab0c46a016a89fabe07aaeccb5cd2a0927f9de749b22251c03211) |
+| Profile B Hybrid (`secp AND 0xf1` BXMSS `D=5`) | Mode 2 `sighash_builder` (0-CS, `F=0`) | Leader (#0) | [`d9e2a8b7...9621f`](https://bchexplorer.cash/tx/d9e2a8b78096a7979fdddfa7330334e229b458a3ea186d80b0e3ba5f2999621f) |
+| Profile B Hybrid Escape (`0xf2` stateless) | Mode 2 `sighash_builder` (0-CS, `F=500`) | Leader (#0) | [`af062fbe...773d0`](https://bchexplorer.cash/tx/af062fbecce12ac51a7f051913776407d846520153dc207bcd2d0d33b27d73d0) |
+| Profile B Plain (`0xf1` UXMSS `D=8`) | Mode 2 `sighash_builder` (0-CS, `F=0`) | Follower (#1) | [`7eeea788...04d9c`](https://bchexplorer.cash/tx/7eeea78828373fe8b86c127f6deb6e1a9b52a19a90618581b64adfb0a2304d9c) |
+| Profile B Plain Escape (`0xf2` stateless) | Mode 1 ephemeral `cs_cds_sighash` (`F=450`) | Leader (#0) | [`41fe752d...2a97f`](https://bchexplorer.cash/tx/41fe752d253068c8a4ae437bfa0694e0f02cb1cc6b31907303fb0507d092a97f) |
+| Profile C (`0xf2` stateless) | Mode 1 ephemeral `cs_cds_sighash` (`F=450`) | Leader (#0) | [`a775d45e...0974f`](https://bchexplorer.cash/tx/a775d45e647cbd64e37157a6b816cc8241a97c63196d0654bd87f4123eb0974f) |
+| Profile C (`0xf2` stateless) | Mode 2 `sighash_builder` (0-CS, `F=500`) | Follower (#1) | [`4d2d7a30...5921f`](https://bchexplorer.cash/tx/4d2d7a30e4addfb0b46c41d6e33b7062fff6718a614ae71460d3acd18a25921f) |
+| MMR Multisig (`2-of-3`, `0xf1` co-signers) | `router_ms` + Profile B Plain `0xf1` Mode 1 (`F=0`) + `3B` `ms_witness_pin` | Leader (#0) | [`a47c426f...4fae6`](https://bchexplorer.cash/tx/a47c426f0b9e04dcb221b75d04d92b8180d315c3ad79d997b4991470e6c4fae6) |
+
 ## 5. Mandatory Stateful Signer & Security-Model Obligations
 
 1. **Monotonic state counter (`0xf1`):** Reusing a `state_ctr` under the same `0xf1` key to sign two distinct `msg_69B` values enables forgeries. Wallets MUST persist `state_ctr + 1` (or an exhaustion marker) in durable, rollback-resistant storage *before* computing an FXMSS signature, disallow concurrent stateful signing, never back up or restore state counters, and immediately switch to the `sel = <0>` `0xf2` stateless escape branch whenever state is lost, restored from seed, or uncertain.
