@@ -1,0 +1,74 @@
+{
+  "specVersion": "7.1",
+  "vmTarget": "BCH_2026_05",
+  "status": "experimental-appendix",
+  "upstreamSpec": "SHRINCS BIP 363 Draft v0.2.0 (SHRINCS/shrincs-bip)",
+  "provisionalSchemeTags": {
+    "stateful_cds": "0xf1",
+    "stateless_cds": "0xf2"
+  },
+  "template": "pq-vault-v7.1-shrincs.template.json",
+  "reusedV7Modules": [
+    "cs_cds_sighash",
+    "hybrid_cds_prefix",
+    "s16_flush",
+    "tok_in_prefix",
+    "tok_out_prefix",
+    "sighash_builder"
+  ],
+  "reusedV7Shells": [
+    "prevout_a",
+    "prevout_b_hybrid",
+    "prevout_b_plain",
+    "prevout_c"
+  ],
+  "reusedV7Routers": {
+    "router_a": "router_a",
+    "router_b_hybrid": "router_b",
+    "router_b_plain": "router_b",
+    "router_c": "router_c"
+  },
+  "helpers": {
+    "wots_step_suffix": {
+      "len": 7
+    },
+    "fn_s40_merkle": {
+      "len": 48,
+      "sha256": "0x03f4b61faea78b952a46be51db0eb70a2fb85dae250b3e2a71a7be731f87bd12"
+    },
+    "fn_s40_wots_pk": {
+      "len": 121,
+      "sha256": "0x7b9899dd922be943ea3d5695be4644ef34e5a6435a821485f257ac3a9b475708"
+    }
+  },
+  "modules": {
+    "stateful_init": {
+      "len": 69,
+      "sha256": "0x503c72a6c24143136270e0fd993f8c2ef5e6dde65c41405bcb871a98e76c914b"
+    },
+    "stateful_cds_core": {
+      "len": 330,
+      "sha256": "0xee25f2b817c50ec5fe40819e8bbeb8caadaa80b42065d31e730aba3bb7bc5cf8"
+    },
+    "stateful_cds": {
+      "len": 399,
+      "sha256": "0xf1836f2b6f4c1196acf8e90e182b9476a7c9f8fa50398975e966baba839bf236"
+    },
+    "hybrid_stateful_cds": {
+      "len": 428,
+      "sha256": "0xbf99458dc64d0fad1161314b267ce103e1c15832e767ca49144692485306f638"
+    },
+    "stateless_init": {
+      "len": 253,
+      "sha256": "0x320d545e9cafab86ff3ac8499d150278f776db6e30dff3ce008e6e893a873868"
+    },
+    "stateless_cds_core": {
+      "len": 320,
+      "sha256": "0x9c09837d0f3126f62113d19692480056a0b240dcd169b44068f3287b1318983d"
+    },
+    "stateless_cds": {
+      "len": 573,
+      "sha256": "0x809f2292879124cc86f2b88aaac7f0439cbdb56440e24c17ba3c22eb0baf8abc"
+    }
+  }
+}

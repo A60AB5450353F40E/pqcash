@@ -1,0 +1,151 @@
+{
+  "$schema": "https://libauth.org/schemas/wallet-template-v0.schema.json",
+  "description": "Universal Post-Quantum Vault v7.1 Appendix — Experimental SHRINCS-Derived Plug-Ins (BIP 363 Draft v0.2.0): separate 0xf1 stateful_cds (FXMSS + WOTS+C, 33B PK, 548..4,615B sig, zero filler) and 0xf2 stateless_cds (FIPS 205 Pure SLH-DSA-SHA2-128s-2^40, 33B PK, 5,776B sig), composed via frozen v7.0 Layer 1/2/3 modules and hybrid_cds_prefix across Profile A (secp OR stateless), Profile B Hybrid ((secp AND stateful) OR stateless), Profile B Plain (stateful OR stateless), and Profile C (stateless only).",
+  "name": "Universal Post-Quantum Vault v7.1 — SHRINCS Plug-Ins (0xf1 Stateful / 0xf2 Stateless)",
+  "entities": {},
+  "scenarios": {},
+  "scripts": {
+    "prevout_a": {
+      "lockingType": "p2sh32",
+      "name": "Layer 1: prevout_a — Frozen v7.0 Outer Shell (62B)",
+      "script": "OP_DEPTH OP_1SUB OP_IF\n  OP_DUP OP_SHA256 param_router_a_hash OP_EQUALVERIFY\n  <0> OP_DEFINE <0> OP_INVOKE\nOP_ELSE\n  OP_INPUTINDEX\n  OP_BEGIN\n    OP_DUP OP_UTXOBYTECODE OP_TOALTSTACK\n    OP_INPUTSEQUENCENUMBER <24> OP_RSHIFTNUM <16> OP_MOD <10> OP_NUMEQUAL\n  OP_UNTIL\n  OP_FROMALTSTACK OP_FROMALTSTACK OP_EQUAL\nOP_ENDIF"
+    },
+    "prevout_b_hybrid": {
+      "lockingType": "p2sh32",
+      "name": "Layer 1: prevout_b_hybrid — Frozen v7.0 Outer Shell (62B)",
+      "script": "OP_DEPTH OP_1SUB OP_IF\n  OP_DUP OP_SHA256 param_router_b_hybrid_hash OP_EQUALVERIFY\n  <0> OP_DEFINE <0> OP_INVOKE\nOP_ELSE\n  OP_INPUTINDEX\n  OP_BEGIN\n    OP_DUP OP_UTXOBYTECODE OP_TOALTSTACK\n    OP_INPUTSEQUENCENUMBER <24> OP_RSHIFTNUM <16> OP_MOD <10> OP_NUMEQUAL\n  OP_UNTIL\n  OP_FROMALTSTACK OP_FROMALTSTACK OP_EQUAL\nOP_ENDIF"
+    },
+    "prevout_b_plain": {
+      "lockingType": "p2sh32",
+      "name": "Layer 1: prevout_b_plain — Frozen v7.0 Outer Shell (62B)",
+      "script": "OP_DEPTH OP_1SUB OP_IF\n  OP_DUP OP_SHA256 param_router_b_plain_hash OP_EQUALVERIFY\n  <0> OP_DEFINE <0> OP_INVOKE\nOP_ELSE\n  OP_INPUTINDEX\n  OP_BEGIN\n    OP_DUP OP_UTXOBYTECODE OP_TOALTSTACK\n    OP_INPUTSEQUENCENUMBER <24> OP_RSHIFTNUM <16> OP_MOD <10> OP_NUMEQUAL\n  OP_UNTIL\n  OP_FROMALTSTACK OP_FROMALTSTACK OP_EQUAL\nOP_ENDIF"
+    },
+    "prevout_c": {
+      "lockingType": "p2sh32",
+      "name": "Layer 1: prevout_c — Frozen v7.0 Outer Shell (62B)",
+      "script": "OP_DEPTH OP_1SUB OP_IF\n  OP_DUP OP_SHA256 param_router_c_hash OP_EQUALVERIFY\n  <0> OP_DEFINE <0> OP_INVOKE\nOP_ELSE\n  OP_INPUTINDEX\n  OP_BEGIN\n    OP_DUP OP_UTXOBYTECODE OP_TOALTSTACK\n    OP_INPUTSEQUENCENUMBER <24> OP_RSHIFTNUM <16> OP_MOD <10> OP_NUMEQUAL\n  OP_UNTIL\n  OP_FROMALTSTACK OP_FROMALTSTACK OP_EQUAL\nOP_ENDIF"
+    },
+
+    "router_a": {
+      "name": "Layer 2: Profile A Router — secp OR stateless (105B, Frozen v7.0)",
+      "script": "OP_DUP OP_SIZE OP_EQUALVERIFY OP_IF\n  OP_DUP OP_SHA256 param_secp_pk_hash OP_EQUALVERIFY\n  OP_CHECKSIGVERIFY\nOP_ELSE\n  OP_DUP <1> OP_DEFINE OP_SHA256\n  <2> OP_PICK OP_SHA256 OP_CAT OP_SHA256\n  param_esc_branch_hash OP_EQUALVERIFY\n  OP_DUP <2> OP_DEFINE OP_SHA256\n  OP_INPUTINDEX OP_OUTPOINTTXHASH OP_CAT\n  OP_INPUTINDEX OP_OUTPOINTINDEX <5> OP_NUM2BIN OP_CAT\n  OP_SWAP <1> OP_INVOKE OP_VERIFY\n  <2> OP_INVOKE\nOP_ENDIF\n<1>"
+    },
+    "router_b_hybrid": {
+      "name": "Layer 2: Profile B Hybrid Router — (secp AND stateful) OR stateless (69B, Frozen v7.0)",
+      "script": "OP_DUP <1> OP_DEFINE OP_SHA256\n<4> OP_PICK OP_SHA256 OP_CAT OP_SHA256\nOP_ROT OP_DUP OP_SIZE OP_EQUALVERIFY OP_ROLL\nOP_CAT OP_SHA256 param_b_hybrid_root OP_EQUALVERIFY\nOP_DUP <2> OP_DEFINE OP_SHA256\nOP_INPUTINDEX OP_OUTPOINTTXHASH OP_CAT\nOP_INPUTINDEX OP_OUTPOINTINDEX <5> OP_NUM2BIN OP_CAT\nOP_SWAP <1> OP_INVOKE OP_VERIFY\n<2> OP_INVOKE\n<1>"
+    },
+    "router_b_plain": {
+      "name": "Layer 2: Profile B Plain Router — stateful OR stateless (69B, Frozen v7.0)",
+      "script": "OP_DUP <1> OP_DEFINE OP_SHA256\n<4> OP_PICK OP_SHA256 OP_CAT OP_SHA256\nOP_ROT OP_DUP OP_SIZE OP_EQUALVERIFY OP_ROLL\nOP_CAT OP_SHA256 param_b_plain_root OP_EQUALVERIFY\nOP_DUP <2> OP_DEFINE OP_SHA256\nOP_INPUTINDEX OP_OUTPOINTTXHASH OP_CAT\nOP_INPUTINDEX OP_OUTPOINTINDEX <5> OP_NUM2BIN OP_CAT\nOP_SWAP <1> OP_INVOKE OP_VERIFY\n<2> OP_INVOKE\n<1>"
+    },
+    "router_c": {
+      "name": "Layer 2: Profile C Router — stateless only (62B, Frozen v7.0)",
+      "script": "OP_DUP <1> OP_DEFINE OP_SHA256\n<2> OP_PICK OP_SHA256 OP_CAT OP_SHA256\nparam_c_branch_hash OP_EQUALVERIFY\nOP_DUP <2> OP_DEFINE OP_SHA256\nOP_INPUTINDEX OP_OUTPOINTTXHASH OP_CAT\nOP_INPUTINDEX OP_OUTPOINTINDEX <5> OP_NUM2BIN OP_CAT\nOP_SWAP <1> OP_INVOKE OP_VERIFY\n<2> OP_INVOKE\n<1>"
+    },
+
+    "cs_cds_sighash": {
+      "name": "Layer 3: cs_cds_sighash (12B, Frozen v7.0)",
+      "script": "<3> OP_PICK OP_SIZE <64> OP_NUMEQUALVERIFY\n<2> OP_ROLL OP_CAT\nOP_OVER OP_CHECKSIGVERIFY\nOP_CHECKDATASIGVERIFY"
+    },
+    "s16_flush": {
+      "name": "SHA256-S16: Fn <3> Block Flush (11B, Frozen v7.0)",
+      "script": "<1014> OP_SPLIT OP_SWAP <0x00> OP_CAT OP_SHA256 OP_SWAP OP_CAT"
+    },
+    "tok_in_prefix": {
+      "name": "SHA256-S16: Fn <4> Token Prevout Prefix (32B, Frozen v7.0)",
+      "script": "<0x00> OP_CAT <33> OP_SPLIT OP_DROP\nOP_OVER OP_UTXOVALUE <8> OP_NUM2BIN <0x01> OP_CAT\n<2> OP_PICK OP_UTXOTOKENAMOUNT <8> OP_NUM2BIN OP_CAT\nOP_SWAP OP_CAT\nOP_OVER OP_UTXOTOKENCOMMITMENT OP_SHA256 OP_CAT\nOP_FROMALTSTACK OP_FROMALTSTACK <73> OP_ADD OP_TOALTSTACK OP_TOALTSTACK"
+    },
+    "tok_out_prefix": {
+      "name": "SHA256-S16: Fn <5> Token Output Prefix (30B, Frozen v7.0)",
+      "script": "<0x00> OP_CAT <33> OP_SPLIT OP_DROP\nOP_OVER OP_OUTPUTVALUE <8> OP_NUM2BIN <0x01> OP_CAT\n<2> OP_PICK OP_OUTPUTTOKENAMOUNT <8> OP_NUM2BIN OP_CAT\nOP_SWAP OP_CAT\nOP_OVER OP_OUTPUTTOKENCOMMITMENT OP_SHA256 OP_CAT\nOP_FROMALTSTACK <73> OP_ADD OP_TOALTSTACK"
+    },
+    "sighash_builder": {
+      "name": "Layer 3: sighash_builder (270B, Frozen v7.0)",
+      "script": "<s16_flush> <3> OP_DEFINE\n<tok_in_prefix> <4> OP_DEFINE\n<tok_out_prefix> <5> OP_DEFINE\nOP_TXINPUTCOUNT <41> OP_MUL OP_TOALTSTACK\n<1> <32> OP_NUM2BIN OP_TOALTSTACK\n<2> <32> OP_NUM2BIN\nOP_TXINPUTCOUNT\nOP_BEGIN\n  OP_1SUB\n  OP_DUP OP_OUTPOINTTXHASH\n  OP_OVER OP_OUTPOINTINDEX <5> OP_NUM2BIN OP_CAT\n  OP_OVER OP_INPUTSEQUENCENUMBER <5> OP_NUM2BIN OP_CAT\n  OP_FROMALTSTACK OP_SWAP OP_CAT\n  OP_SIZE <1014> OP_GREATERTHAN OP_IF <3> OP_INVOKE OP_ENDIF\n  OP_TOALTSTACK\n  OP_DUP OP_UTXOTOKENCATEGORY OP_SIZE OP_IF\n    <4> OP_INVOKE\n  OP_ELSE\n    OP_DROP OP_DUP OP_UTXOVALUE <9> OP_NUM2BIN\n  OP_ENDIF\n  OP_OVER OP_UTXOBYTECODE OP_SHA256 OP_CAT\n  OP_ROT OP_SWAP OP_CAT\n  OP_SIZE <1014> OP_GREATERTHAN OP_IF <3> OP_INVOKE OP_ENDIF\n  OP_SWAP OP_IFDUP OP_NOT\nOP_UNTIL\nOP_FROMALTSTACK\nOP_TXINPUTCOUNT <42> OP_MUL <8> OP_NUM2BIN OP_CAT <0x01> OP_CAT OP_SHA256\nOP_SWAP\nOP_FROMALTSTACK <8> OP_NUM2BIN OP_CAT <0x01> OP_CAT OP_SHA256\nOP_CAT\nOP_TXOUTPUTCOUNT <41> OP_MUL OP_TOALTSTACK\n<3> <32> OP_NUM2BIN\nOP_TXOUTPUTCOUNT\nOP_BEGIN\n  OP_1SUB\n  OP_DUP OP_OUTPUTTOKENCATEGORY OP_SIZE OP_IF\n    <5> OP_INVOKE\n  OP_ELSE\n    OP_DROP OP_DUP OP_OUTPUTVALUE <9> OP_NUM2BIN\n  OP_ENDIF\n  OP_OVER OP_OUTPUTBYTECODE OP_SHA256 OP_CAT\n  OP_ROT OP_SWAP OP_CAT\n  OP_SIZE <1014> OP_GREATERTHAN OP_IF <3> OP_INVOKE OP_ENDIF\n  OP_SWAP OP_IFDUP OP_NOT\nOP_UNTIL\nOP_FROMALTSTACK <8> OP_NUM2BIN OP_CAT <0x01> OP_CAT OP_SHA256\nOP_CAT\n<0x5051562d53480500>\nOP_TXVERSION <5> OP_NUM2BIN OP_CAT\nOP_TXLOCKTIME <5> OP_NUM2BIN OP_CAT\nOP_INPUTINDEX <4> OP_NUM2BIN OP_CAT\nOP_TXINPUTCOUNT <4> OP_NUM2BIN OP_CAT\nOP_TXOUTPUTCOUNT <4> OP_NUM2BIN OP_CAT\nOP_INPUTINDEX OP_OUTPOINTTXHASH OP_CAT\nOP_INPUTINDEX OP_OUTPOINTINDEX <5> OP_NUM2BIN OP_CAT\nOP_SWAP OP_CAT\nOP_SHA256"
+    },
+    "hybrid_cds_prefix": {
+      "name": "Module: Universal Hybrid Schnorr CDS Prefix (29B, Frozen v7.0)",
+      "script": "OP_ROT OP_SIZE OP_IF\n  OP_SWAP <33> OP_SPLIT\n  OP_TOALTSTACK OP_TOALTSTACK\n  <1> OP_SPLIT OP_SWAP\n  OP_DUP <0x40> OP_EQUALVERIFY OP_SPLIT\n  OP_SIZE OP_VERIFY\n  OP_ROT OP_ROT OP_OVER\n  OP_FROMALTSTACK OP_CHECKDATASIGVERIFY\n  OP_FROMALTSTACK\nOP_ELSE\n  OP_ROT OP_ROT\nOP_ENDIF"
+    },
+    "wots_step_suffix": {
+      "name": "Shared: WOTS Hash Chain Step Suffix (7B)",
+      "script": "OP_CAT\nOP_SWAP\nOP_CAT\nOP_SHA256\n<16> OP_SPLIT OP_DROP"
+    },
+
+    "stateful_init": {
+      "name": "SHRINCS Stateful (0xf1): WOTS+C Chain Synthesizer (0 -> 0, Fn 'FXM' / 0x46584d..0f)",
+      "script": "// Stack neutral (0 -> 0); registers 16 unrolled WOTS+C hash chains in namespace 'FXM' (0x46584d):\n//   0x46584d (d=0), 0x46584d01..0x46584d0f (d=1..15): [prefix_85B, x_16B] -> [x_15_16B]\n<0x77> <0x46584d0f> OP_DEFINE\n<wots_step_suffix>\n<0x7c5e> OP_OVER OP_CAT\nOP_DUP <0x46584d0e> OP_DEFINE\n<13>\nOP_BEGIN\n  <0x78>\n  OP_OVER <80> OP_ADD\n  OP_CAT\n  <3> OP_PICK OP_CAT\n  OP_ROT OP_CAT\n  OP_TUCK OP_OVER\n  <0x46584d> OP_SWAP OP_CAT\n  OP_DEFINE\n  OP_1SUB OP_IFDUP OP_NOT\nOP_UNTIL\nOP_SWAP\n<0x780100>\nOP_SWAP OP_CAT\nOP_SWAP OP_CAT\n<0x46584d> OP_DEFINE"
+    },
+    "stateful_cds_core": {
+      "name": "SHRINCS Stateful (0xf1): FXMSS + WOTS+C Core (3 -> 1, Reusable, Strict NULLFAIL)",
+      "script": "// Prerequisite: stateful_init executed earlier in the same input evaluation.\n// Entry: [sf_sig (548..4,615B or ''), msg (<= 9,925B), tagged_sf_pk (33B: 0xf1 || pk_seed || sf_root)]\n// Exit:  [valid (bool)] (strict NULLFAIL: empty sig -> 0, valid -> 1, invalid non-empty -> abort)\nOP_ROT\nOP_SIZE OP_DUP OP_IF\n  <548> OP_GREATERTHANOREQUAL OP_VERIFY\n  OP_SWAP OP_SIZE <33> OP_NUMEQUALVERIFY\n  <1> OP_SPLIT OP_SWAP <0xf1> OP_EQUALVERIFY\n  <16> OP_SPLIT\n  OP_DUP OP_TOALTSTACK                                           // Alt: [sf_root]\n\n  // Parse indicator (0 <= leaf_height < 255), R (16B), leaf_index (1..4B), fxmss_sig\n  <2> OP_ROLL <1> OP_SPLIT OP_SWAP\n  OP_DUP <0x00> OP_CAT OP_BIN2NUM                                // [[ leaf_height ]]\n  OP_DUP <255> OP_LESSTHAN OP_VERIFY\n  <255> OP_OVER OP_SUB                                           // [[ leaf_depth ]]\n  OP_DUP <32> OP_MIN OP_1SUB <3> OP_RSHIFTNUM OP_1ADD            // [[ idx_sz = ceildiv(min(depth, 32), 8) ]]\n  <4> OP_ROLL <16> OP_SPLIT                                      // [[ R, rest2 ]]\n  <2> OP_ROLL OP_SPLIT                                           // [[ idx_bytes, fxmss_sig ]]\n\n  // Enforce exact fxmss_sig length == 514 + 16 * leaf_depth\n  OP_SIZE <4> OP_PICK <4> OP_LSHIFTNUM <514> OP_ADD OP_NUMEQUALVERIFY\n  <2> OP_SPLIT <512> OP_SPLIT                                    // [[ ctr_2B, wots_sig, fxmss_auth ]]\n  OP_TOALTSTACK OP_TOALTSTACK OP_TOALTSTACK                      // Alt: [sf_root, fxmss_auth, wots_sig, ctr_2B]\n\n  // Parse unsigned leaf_index & enforce leaf_index < 2**min(leaf_depth, 32)\n  OP_REVERSEBYTES <0x00> OP_CAT OP_BIN2NUM\n  OP_DUP <3> OP_PICK <32> OP_MIN OP_RSHIFTNUM OP_NOT OP_VERIFY\n  OP_ROT OP_DROP                                                 // Drop leaf_depth\n\n  // Build leaf_9B = ind_1B || BE8(leaf_index)\n  OP_DUP <8> OP_NUM2BIN OP_REVERSEBYTES\n  <4> OP_ROLL OP_SWAP OP_CAT                                     // [msg, pk_seed, sf_root, leaf_height, R, leaf_index, leaf_9B]\n\n  // H_msg_sf (ctx = ''): SHA256(R || pk_seed || SHA256(R || pk_seed || sf_root || leaf_9B || 0x0000 || msg) || leaf_9B)\n  <2> OP_ROLL <5> OP_PICK OP_CAT                                 // [[ r_pk_seed ]]\n  OP_DUP <5> OP_ROLL OP_CAT                                      // || sf_root\n  <2> OP_PICK OP_CAT                                             // || leaf_9B\n  <0x0000> OP_CAT                                                // || 0x00 || 0x00\n  <6> OP_ROLL OP_CAT                                             // || msg\n  OP_SHA256\n  OP_CAT OP_OVER OP_CAT OP_SHA256                                // [pk_seed, leaf_height, leaf_index, leaf_9B, digest_32B]\n\n  // Pad pk_seed to 64B & compute H_grind -> 16B hashed digest\n  <4> OP_ROLL <0> <48> OP_NUM2BIN OP_CAT                         // [[ pk_seed_pad ]]\n  OP_DUP <3> OP_ROLL OP_CAT                                      // [[ pk_leaf_73B ]]\n  OP_DUP <0x16> OP_CAT                                           // || SF_WOTS_C_GRIND (22)\n  <3> OP_ROLL OP_CAT                                             // || digest_32B\n  <0> <8> OP_NUM2BIN OP_CAT                                      // || zeros(8)\n  OP_FROMALTSTACK OP_CAT                                         // || ctr_2B\n  OP_SHA256 <16> OP_SPLIT OP_DROP                                // [leaf_height, leaf_index, pk_seed_pad, pk_leaf_73B, hashed_16B]\n\n  // Enforce WOTS+C constant sum == 240 & pack 32 nibbles into 128-bit ScriptNum\n  OP_DUP <-240> OP_SWAP\n  OP_BEGIN\n    <1> OP_SPLIT OP_SWAP\n    OP_DUP <4> OP_RSHIFTBIN OP_BIN2NUM\n    OP_SWAP <0x0f> OP_AND OP_BIN2NUM OP_ADD\n    OP_ROT OP_ADD OP_SWAP\n    OP_SIZE OP_NOT\n  OP_UNTIL\n  OP_DROP OP_NOT OP_VERIFY\n  OP_REVERSEBYTES <0x00> OP_CAT OP_BIN2NUM                       // [[ packed_128b ]]\n\n  // WOTS+C 32-chain recovery (i = 31 down to 0) & T_sf compression\n  OP_OVER <17> <13> OP_NUM2BIN OP_CAT                            // wots_c_pk_adrs = pk_leaf_73B || 0x11 || zeros(12)\n  OP_FROMALTSTACK OP_SWAP OP_TOALTSTACK                          // Pop wots_sig, stash wots_c_pk_adrs\n  <2> OP_ROLL <16> <8> OP_NUM2BIN OP_CAT                         // wots_c_hash_adrs = pk_leaf_73B || 0x10 || zeros(7)\n  <0> <3> OP_ROLL <32> <4> OP_ROLL                               // [hash_adrs, endpoints='', packed_128b, i=32, wots_sig]\n  OP_BEGIN\n    OP_SWAP OP_1SUB\n    OP_TUCK <4> OP_LSHIFTNUM OP_SPLIT\n    OP_SWAP OP_TOALTSTACK\n    <4> OP_PICK <2> OP_PICK <1> OP_NUM2BIN OP_CAT <0x000000> OP_CAT OP_SWAP\n    <3> OP_ROLL OP_DUP <4> OP_RSHIFTNUM OP_TOALTSTACK\n    <16> OP_MOD <0x46584d> OP_SWAP OP_CAT OP_INVOKE\n    OP_ROT OP_CAT\n    OP_FROMALTSTACK OP_ROT OP_FROMALTSTACK\n    OP_OVER OP_NOT\n  OP_UNTIL\n  OP_2DROP OP_DROP OP_NIP\n  OP_FROMALTSTACK OP_SWAP OP_CAT\n  OP_SHA256 <16> OP_SPLIT OP_DROP                                // [leaf_height, leaf_index, pk_seed_pad, wots_c_pk]\n\n  // FXMSS Merkle walk to root (height 255)\n  OP_FROMALTSTACK                                                // [h, idx, pk_seed_pad, node, fxmss_auth]\n  OP_BEGIN\n    <16> OP_SPLIT OP_TOALTSTACK\n    <3> OP_ROLL\n    OP_DUP <1> OP_RSHIFTNUM OP_TOALTSTACK\n    <2> OP_MOD OP_IF OP_SWAP OP_ENDIF OP_CAT\n    <2> OP_ROLL OP_1ADD\n    <2> OP_PICK\n    OP_OVER <2> OP_NUM2BIN <1> OP_SPLIT OP_DROP OP_CAT\n    OP_FROMALTSTACK\n    OP_TUCK <8> OP_NUM2BIN OP_REVERSEBYTES OP_CAT\n    <18> <13> OP_NUM2BIN OP_CAT\n    <3> OP_ROLL OP_CAT\n    OP_SHA256 <16> OP_SPLIT OP_DROP\n    <3> OP_ROLL OP_SWAP\n    OP_FROMALTSTACK OP_SIZE OP_NOT\n  OP_UNTIL\n  OP_DROP OP_NIP OP_NIP OP_NIP\n  OP_FROMALTSTACK OP_EQUALVERIFY <1>\nOP_ELSE\n  OP_2DROP OP_2DROP <0>\nOP_ENDIF"
+    },
+    "stateful_cds": {
+      "name": "SHRINCS Stateful (0xf1): 1-Shot CheckDataSig Verifier (3 -> 1)",
+      "script": "stateful_init\nstateful_cds_core"
+    },
+    "hybrid_stateful_cds": {
+      "name": "SHRINCS Hybrid Stateful (secp AND 0xf1): 1-Shot Verifier (3 -> 1)",
+      "script": "hybrid_cds_prefix\nstateful_cds"
+    },
+
+    "fn_s40_merkle": {
+      "name": "SHRINCS Stateless (0xf2): Fn 0x53343010 Merkle Auth Path (48B)",
+      "script": "OP_ROT OP_TOALTSTACK\n<0> OP_ROT OP_ROT OP_FROMALTSTACK\nOP_BEGIN\n  <16> OP_SPLIT OP_TOALTSTACK\n  OP_ROT\n  OP_DUP <1> OP_RSHIFTNUM OP_TOALTSTACK\n  <2> OP_MOD\n  OP_IF OP_SWAP OP_ENDIF\n  OP_CAT\n  OP_SWAP OP_1ADD\n  <2> OP_PICK OP_OVER OP_CAT\n  OP_FROMALTSTACK\n  OP_TUCK <4> OP_NUM2BIN OP_REVERSEBYTES OP_CAT\n  <3> OP_ROLL OP_CAT\n  OP_SHA256 <16> OP_SPLIT OP_DROP\n  OP_FROMALTSTACK OP_SIZE OP_NOT\nOP_UNTIL\nOP_DROP OP_NIP OP_NIP OP_NIP"
+    },
+    "fn_s40_wots_pk": {
+      "name": "SHRINCS Stateless (0xf2): Fn 0x53343011 wots_pkFromSig (121B)",
+      "script": "OP_DUP <-480> OP_SWAP\nOP_BEGIN\n  <1> OP_SPLIT OP_SWAP\n  OP_DUP <4> OP_RSHIFTBIN OP_BIN2NUM\n  OP_SWAP <0x0f> OP_AND OP_BIN2NUM OP_ADD\n  OP_ROT OP_ADD OP_SWAP\n  OP_SIZE OP_NOT\nOP_UNTIL\nOP_DROP OP_NEGATE\nOP_SWAP OP_REVERSEBYTES <0x00> OP_CAT OP_BIN2NUM\n<12> OP_LSHIFTNUM OP_ADD\n<3> OP_PICK <0x01> OP_CAT\n<3> OP_PICK OP_CAT\n<0> <8> OP_NUM2BIN OP_CAT\nOP_TOALTSTACK\n<3> OP_ROLL <0x00> OP_CAT\n<3> OP_ROLL OP_CAT\n<0x000000> OP_CAT\n<0> OP_ROT <35> <4> OP_ROLL\nOP_BEGIN\n  OP_SWAP OP_1SUB\n  OP_TUCK <4> OP_LSHIFTNUM OP_SPLIT\n  OP_SWAP OP_TOALTSTACK\n  <4> OP_PICK\n  <2> OP_PICK <1> OP_NUM2BIN OP_CAT\n  <0x000000> OP_CAT\n  OP_SWAP\n  <3> OP_ROLL\n  OP_DUP <4> OP_RSHIFTNUM OP_TOALTSTACK\n  <16> OP_MOD <0x533430> OP_SWAP OP_CAT\n  OP_INVOKE\n  OP_ROT OP_CAT\n  OP_FROMALTSTACK OP_ROT OP_FROMALTSTACK\n  OP_OVER OP_NOT\nOP_UNTIL\nOP_2DROP OP_DROP OP_NIP\nOP_FROMALTSTACK OP_SWAP OP_CAT\nOP_SHA256 <16> OP_SPLIT OP_DROP"
+    },
+    "stateless_init": {
+      "name": "SHRINCS Stateless (0xf2): Function Table Initializer (253B, Fn 'S40' / 0x533430..11)",
+      "script": "<0x77> <0x5334300f> OP_DEFINE\n<wots_step_suffix>\n<0x7c5e> OP_OVER OP_CAT\nOP_DUP <0x5334300e> OP_DEFINE\n<13>\nOP_BEGIN\n  <0x78>\n  OP_OVER <80> OP_ADD\n  OP_CAT\n  <3> OP_PICK OP_CAT\n  OP_ROT OP_CAT\n  OP_TUCK OP_OVER\n  <0x533430> OP_SWAP OP_CAT\n  OP_DEFINE\n  OP_1SUB OP_IFDUP OP_NOT\nOP_UNTIL\nOP_SWAP\n<0x780100>\nOP_SWAP OP_CAT\nOP_SWAP OP_CAT\n<0x533430> OP_DEFINE\n<fn_s40_merkle>  <0x53343010> OP_DEFINE\n<fn_s40_wots_pk> <0x53343011> OP_DEFINE"
+    },
+    "stateless_cds_core": {
+      "name": "SHRINCS Stateless (0xf2): SLH-DSA-SHA2-128s-2^40 Core (3 -> 1, Reusable, Strict NULLFAIL)",
+      "script": "// Prerequisite: stateless_init executed earlier in the same input evaluation.\n// Entry: [sl_sig (5,776B or ''), msg (<= 9,950B), tagged_sl_pk (33B: 0xf2 || pk_seed || sl_root)]\n// Exit:  [valid (bool)] (strict NULLFAIL)\nOP_ROT\nOP_SIZE OP_DUP OP_IF\n  <5776> OP_NUMEQUALVERIFY\n  OP_SWAP OP_SIZE <33> OP_NUMEQUALVERIFY\n  <1> OP_SPLIT OP_SWAP <0xf2> OP_EQUALVERIFY\n  <16> OP_SPLIT\n  OP_DUP OP_TOALTSTACK\n\n  <2> OP_ROLL\n  <16> OP_SPLIT\n  <2240> OP_SPLIT\n  OP_TOALTSTACK\n  OP_TOALTSTACK\n\n  // H_msg (ctx = '', m = 24B)\n  <2> OP_PICK OP_CAT\n  OP_DUP OP_ROT OP_CAT\n  <0x0000> OP_CAT\n  <3> OP_ROLL OP_CAT\n  OP_SHA256\n  OP_CAT\n  <0> <4> OP_NUM2BIN OP_CAT\n  OP_SHA256\n  <24> OP_SPLIT OP_DROP\n\n  OP_SWAP\n  <0> <48> OP_NUM2BIN\n  OP_CAT\n  OP_SWAP\n\n  // Split digest_24B into md (17B = 136b), idx_tree (36b), idx_leaf (9b)\n  <17> OP_SPLIT\n  <5> OP_SPLIT\n  <0x01ff> OP_AND OP_REVERSEBYTES <0x00> OP_CAT OP_BIN2NUM\n  OP_SWAP\n  <0x0fffffffff> OP_AND OP_REVERSEBYTES <0x00> OP_CAT OP_BIN2NUM\n  OP_ROT\n  OP_REVERSEBYTES <0x00> OP_CAT OP_BIN2NUM\n\n  // FORS Verification (k = 10 trees, height a = 13)\n  <3> OP_PICK <0x00> OP_CAT\n  <2> OP_PICK <8> OP_NUM2BIN OP_REVERSEBYTES OP_CAT\n  <3> OP_PICK <4> OP_NUM2BIN OP_REVERSEBYTES\n  OP_2DUP\n  <0x04> OP_SWAP OP_CAT OP_CAT\n  <0> <8> OP_NUM2BIN OP_CAT\n  OP_ROT <0x03> OP_CAT OP_ROT OP_CAT <0x000000> OP_CAT\n  OP_FROMALTSTACK\n  OP_ROT OP_TOALTSTACK\n\n  <0> OP_SWAP <0> <4> OP_ROLL <123>\n  OP_BEGIN\n    OP_2DUP OP_RSHIFTNUM\n    OP_DUP <2> OP_PICK OP_LSHIFTNUM\n    <3> OP_ROLL OP_SWAP OP_SUB\n    OP_ROT OP_ROT\n    <3> OP_PICK <13> OP_LSHIFTNUM OP_ADD\n    <4> OP_ROLL <224> OP_SPLIT OP_TOALTSTACK\n    <16> OP_SPLIT\n    <7> OP_PICK\n    <0x00> OP_CAT\n    <3> OP_PICK <4> OP_NUM2BIN OP_REVERSEBYTES OP_CAT\n    <2> OP_ROLL OP_CAT\n    OP_SHA256 <16> OP_SPLIT OP_DROP\n    <7> OP_PICK\n    <2> OP_ROLL <3> OP_ROLL <3> OP_ROLL\n    <0x53343010> OP_INVOKE\n    <4> OP_ROLL OP_SWAP OP_CAT\n    OP_FROMALTSTACK\n    <4> OP_ROLL OP_1ADD\n    <4> OP_ROLL <4> OP_ROLL <13> OP_SUB\n    <2> OP_PICK <10> OP_NUMEQUAL\n  OP_UNTIL\n  OP_2DROP OP_2DROP OP_NIP\n\n  OP_FROMALTSTACK OP_SWAP OP_CAT\n  OP_SHA256 <16> OP_SPLIT OP_DROP\n\n  // XMSS Hypertree Verification (d = 5 layers, subtree height h' = 9)\n  <0>\n  OP_BEGIN\n    OP_FROMALTSTACK\n    <704> OP_SPLIT OP_TOALTSTACK\n    <560> OP_SPLIT OP_TOALTSTACK\n    <5> OP_PICK\n    <2> OP_PICK <1> OP_NUM2BIN OP_CAT\n    <4> OP_PICK <8> OP_NUM2BIN OP_REVERSEBYTES OP_CAT\n    OP_DUP OP_TOALTSTACK\n    <5> OP_PICK <4> OP_NUM2BIN OP_REVERSEBYTES\n    <2> OP_ROLL <4> OP_ROLL\n    <0x53343011> OP_INVOKE\n    OP_FROMALTSTACK <2> <8> OP_NUM2BIN OP_CAT\n    OP_FROMALTSTACK\n    <5> OP_ROLL <3> OP_ROLL\n    <0x53343010> OP_INVOKE\n    OP_SWAP OP_1ADD\n    <2> OP_ROLL\n    OP_DUP <9> OP_RSHIFTNUM\n    OP_TUCK <9> OP_LSHIFTNUM OP_SUB\n    OP_SWAP OP_2SWAP\n    OP_DUP <5> OP_NUMEQUAL\n  OP_UNTIL\n\n  OP_DROP OP_NIP OP_NIP OP_NIP\n  OP_FROMALTSTACK OP_DROP\n  OP_FROMALTSTACK\n  OP_EQUALVERIFY <1>\nOP_ELSE\n  OP_2DROP OP_2DROP <0>\nOP_ENDIF"
+    },
+    "stateless_cds": {
+      "name": "SHRINCS Stateless (0xf2): 1-Shot CheckDataSig Verifier (3 -> 1)",
+      "script": "stateless_init\nstateless_cds_core"
+    },
+
+    "param_secp_pk_hash": {
+      "name": "Param: secp_pk SHA256 (32B)",
+      "script": "</* SHA256(secp_pk) (32B) */>"
+    },
+    "param_esc_branch_hash": {
+      "name": "Param: SHA256(SHA256(stateless_cds) || SHA256(sl_pk)) (32B)",
+      "script": "</* esc_branch_hash (32B) */>"
+    },
+    "param_b_hybrid_root": {
+      "name": "Param (Profile B Hybrid): SHA256(hybrid_sf_bh || sl_bh) (32B)",
+      "script": "</* b_hybrid_root (32B) */>"
+    },
+    "param_b_plain_root": {
+      "name": "Param (Profile B Plain): SHA256(plain_sf_bh || sl_bh) (32B)",
+      "script": "</* b_plain_root (32B) */>"
+    },
+    "param_c_branch_hash": {
+      "name": "Param (Profile C): SHA256(SHA256(stateless_cds) || SHA256(sl_pk)) (32B)",
+      "script": "</* c_branch_hash (32B) */>"
+    },
+    "param_router_a_hash": {
+      "name": "Param: router_a SHA256 (32B)",
+      "script": "</* SHA256(router_a) (32B) */>"
+    },
+    "param_router_b_hybrid_hash": {
+      "name": "Param: router_b_hybrid SHA256 (32B)",
+      "script": "</* SHA256(router_b_hybrid) (32B) */>"
+    },
+    "param_router_b_plain_hash": {
+      "name": "Param: router_b_plain SHA256 (32B)",
+      "script": "</* SHA256(router_b_plain) (32B) */>"
+    },
+    "param_router_c_hash": {
+      "name": "Param: router_c SHA256 (32B)",
+      "script": "</* SHA256(router_c) (32B) */>"
+    }
+  },
+  "supported": ["BCH_2026_05"]
+}

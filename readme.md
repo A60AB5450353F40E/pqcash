@@ -1,7 +1,7 @@
 # Universal Post-Quantum Vault Architecture and SLH-DSA-SHA2-128s Verifier in Bitcoin Cash Script
 
     Author: bitcoincashautist
-    Last Edit Date: 2026-12-17 (revision 7.0.2 — CHIP Reference Alignment; Bytecode Frozen at rev7.0)
+    Last Edit Date: 2026-12-18 (revision 7.1.0 — Additive SHRINCS 0xf1/0xf2 Plug-In Appendix; v7.0 Core Bytecode Frozen)
 
 **Abstract.** We present a three-layer post-quantum (PQ) vault architecture executable in pure Bitcoin Cash Script using the May 2025 and May 2026 virtual-machine upgrades (`BCH_2026_05`), requiring no additional consensus changes while preserving an offline spend-time upgrade path to `OP_SIGHASH` (`CHIP-2026-06_OSH`) and key-format alignment with overloaded `OP_CHECK[DATA]SIG` (`CHIP-2026-06_PQGS`).
 
@@ -24,10 +24,13 @@ Normative specifications live under `spec/`, Bitauth IDE wallet templates and pi
 | [spec/sighash-v5.md](spec/sighash-v5.md) | Normative Mode 2 `'PQV-SH\x05\x00'` / `SHA256-S16` wire digest and CashTokens refusal policy |
 | [spec/mmr-multisig.md](spec/mmr-multisig.md) | Normative `router_ms` delegated threshold multisig, setup invariants, and `3B` `ms_witness_pin` |
 | [spec/security-model.md](spec/security-model.md) | Primitive security taxonomy, CS+CDS algebraic reduction, malleability table, and DSP v2 semantics |
+| [spec/shrincs-plugins.md](spec/shrincs-plugins.md) | Experimental `rev7.1` appendix: SHRINCS-derived `0xf1` `stateful_cds` (FXMSS+WOTS+C) & `0xf2` `stateless_cds` (`SLH-DSA-128s-2^40`) |
 | [templates/pq-vault-v7-slhdsa-128s.template.json](templates/pq-vault-v7-slhdsa-128s.template.json) | Unified `BCH_2026_05` Libauth template (Profiles A, B, C, Mode 1/2, `0x08`-tagged `slhdsa_cds`) |
 | [templates/pq-vault-v7-mmr-multisig.template.json](templates/pq-vault-v7-mmr-multisig.template.json) | Standalone `BCH_2026_05` MMR `M`-of-`N` multisig template (`prevout_ms`, `router_ms`, `ms_witness_pin`) |
+| [templates/pq-vault-v7.1-shrincs.template.json](templates/pq-vault-v7.1-shrincs.template.json) | Additive `rev7.1` Libauth template composing `0xf1` / `0xf2` plug-ins over frozen `v7.0` shells, routers, and `hybrid_cds_prefix` |
 | [templates/v7-bytecode-manifest.json](templates/v7-bytecode-manifest.json) | Machine-readable single source of truth for exact shell bytes, fingerprints, and SHA-256 digests |
-| [scripts/check-bytecode.mjs](scripts/check-bytecode.mjs) | Deterministic verifier checking both templates against `v7-bytecode-manifest.json` |
+| [templates/v7.1-shrincs-manifest.json](templates/v7.1-shrincs-manifest.json) | Pinned digests for experimental `rev7.1` SHRINCS plug-in modules and reused `v7.0` module checks |
+| [scripts/check-bytecode.mjs](scripts/check-bytecode.mjs) | Deterministic verifier checking all templates against the bytecode manifests |
 | [scripts/fetch-nist-vectors.mjs](scripts/fetch-nist-vectors.mjs) | Reproducible extractor for official NIST `ACVP-Server` FIPS 205 `SLH-DSA-SHA2-128s` vectors |
 | [scripts/generate-vectors.mjs](scripts/generate-vectors.mjs) | Deterministic generator for cross-language static interoperability vectors under `vectors/` |
 | [scripts/mmr-demo-tx.mjs](scripts/mmr-demo-tx.mjs) | Public-seed CLI demo generating/signing `2-of-3` MMR multisig + Profile C + `ms_witness_pin` transactions |
@@ -45,7 +48,9 @@ npm run test:fast    # Unit, static golden vectors, CashTokens refusal policy, m
 npm run test:vectors # Cross-language static PQV-SH v5.0, MMR, and vault-profile vectors in CashVM
 npm run test:nist    # Official NIST ACVP FIPS 205 SLH-DSA-SHA2-128s sample vectors in CashVM
 npm test             # Full suite including real FIPS 205 SLH-DSA-SHA2-128s spends
+npm run test:shrincs # Experimental rev7.1 SHRINCS 0xf1 stateful & 0xf2 stateless CashVM suite
 npm run bench        # Run Mode 1/Mode 2 fan-in and MMR (M, N) CashVM benchmarks
+npm run bench:shrincs # Measure rev7.1 SHRINCS 0xf1/0xf2 CashVM costs and fan-in ceilings
 ```
 
 All verification suites run without network access after `npm ci` installs dependencies; official NIST fixtures and static interoperability vectors are committed under `vectors/`.
@@ -186,6 +191,7 @@ Full threat modeling, the Mode 1 algebraic reduction (`Lemma 1` / `Theorem 1`), 
 
 | Revision | Principal Achievement | Key Changes & Historical Artifacts |
 | --- | --- | --- |
+| rev7.1 | Experimental SHRINCS plug-in appendix (purely additive; `v7.0` core frozen) | Added standalone `0xf1` `stateful_cds` (`399B`, FXMSS+WOTS+C, `F=0` across `D=1..255`, `428B` `hybrid_stateful_cds` via frozen `29B` `hybrid_cds_prefix`) and `0xf2` `stateless_cds` (`573B`, Pure FIPS 205 `SLH-DSA-SHA2-128s-2^40`, `5,776B` sig) composed over unchanged `v7.0` shells/routers/Layer 3 across Profiles A, B Hybrid, B Plain, C, and MMR multisig ([spec/shrincs-plugins.md](spec/shrincs-plugins.md), `templates/pq-vault-v7.1-shrincs.template.json`, `templates/v7.1-shrincs-manifest.json`, `src/shrincs.mjs`, `test/vault-shrincs.test.mjs`, `bench/shrincs.mjs`). Zero changes to `v7.0` templates, manifest, or vectors |
 | rev7.0.2 | CHIP reference alignment (docs only; zero code/bytecode changes) | Updated external CHIP identifiers and links across `readme.md` and `spec/` to `CHIP-2026-06_PQGS`, `CHIP-2026-06_OSH` (`OP_SIGHASH`), and `CHIP-2026-12` (`pqkm`); tightened Abstract upgrade-path wording. Identical `src/`, `templates/`, and `vectors/` to `rev7.0.1` (`templates/` & `vectors/` frozen at `rev7.0`) |
 | rev7.0.1 | Reference & signer-policy hardening (zero bytecode changes) | Incorporates review findings from `mainnet_pat`: fixed positive sign-bit overflow check in `src/encoding.mjs` `num2bin()`; unified Mode 1 on fresh discarded `P_eph` (`q = 1`) across all profiles including Profile B Hybrid; mandated `ht = 0x61` (`SIGHASH_UTXOS`) for aggregating spends; added `0x08` branch-burn / manifest-pinning & `CHIP-2026-06_PQGS` lookalike-wire warnings and sharpened QROM conditioning bound in `spec/`. Identical `templates/` and `vectors/` to `rev7.0` |
 | rev7.0 | CHIP-2026-06_PQGS `0x08`-tagged PQ plug-ins | Moved `0x08` scheme-tag check from `hybrid_cds_prefix` (`36B+1B -> 29B`, pure `3 -> 3`) into `slhdsa_cds_core` (`317B -> 322B`, `slhdsa_cds` `575B`, `33B` `0x08 \|\| PK.seed \|\| PK.root` keys across all profiles); `hybrid_cds` shrunk `607B -> 604B` (`-3B`); shell/router templates and Layer 3 modules unchanged from `rev6.0` (new `bh` commitments yield new addresses; `rev6.0` UTXOs remain spendable via `rev6.0` templates); all 7 aggregated BCH + CashTokens spend paths verified live on mainnet ([A Classical](https://bchexplorer.cash/tx/3971ab1aa8144c673b054959f1cc681e97dc237051fd2cfecf8316d4fcabeab2) · [A Escape](https://bchexplorer.cash/tx/9d8fed13cba7e228ba361d14b5dff1c78def936a278d104f2a42da50b9081eb6) · [B Hybrid](https://bchexplorer.cash/tx/31285398c36d000a10631f3263bd0152a07ce9c3848dcac2f70a6a3577255d3f) · [B Escape](https://bchexplorer.cash/tx/7974306228c486791d42f0d162a092ac43c0434661e2c94f5e1082205314cdc7) · [C Mode 1](https://bchexplorer.cash/tx/c080a2b71af630e22a911a7e183fa670fd29c6482f32fd38f0a172a7959f4638) · [C Mode 2](https://bchexplorer.cash/tx/ad13d2bd1c767b899248610736200c9b11004319cb5856fa800f23696c7bf3d7) · [MMR 2-of-3](https://bchexplorer.cash/tx/9570ec07e0bb65ebc5cf4fc67357e9cf8875a4f302662fbf187df35cc8eb5bc1)) |

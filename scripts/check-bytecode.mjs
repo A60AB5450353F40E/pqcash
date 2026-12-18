@@ -127,14 +127,127 @@ export const verifyAllBytecode = () => {
     hybridCdsSplit: hex(hybCds) === hex(hybPrefix) + hex(slhCds),
   };
 
+  const shrManifest = readJson('v7.1-shrincs-manifest.json');
+  const shrRaw = readJson(shrManifest.template);
+  const zero32 = `<0x${'00'.repeat(32)}>`;
+  const shrComp = libauth.walletTemplateToCompilerBCH({
+    ...shrRaw,
+    scripts: {
+      ...shrRaw.scripts,
+      param_secp_pk_hash: { script: zero32 },
+      param_esc_branch_hash: { script: zero32 },
+      param_b_hybrid_root: { script: zero32 },
+      param_b_plain_root: { script: zero32 },
+      param_c_branch_hash: { script: zero32 },
+      param_router_a_hash: { script: zero32 },
+      param_router_b_hybrid_hash: { script: zero32 },
+      param_router_b_plain_hash: { script: zero32 },
+      param_router_c_hash: { script: zero32 },
+      _redeem_a: { script: shrRaw.scripts.prevout_a.script },
+      _redeem_b_hybrid: { script: shrRaw.scripts.prevout_b_hybrid.script },
+      _redeem_b_plain: { script: shrRaw.scripts.prevout_b_plain.script },
+      _redeem_c: { script: shrRaw.scripts.prevout_c.script },
+    },
+  });
+  const compileShr = (id) => {
+    const r = shrComp.generateBytecode({ scriptId: id, data: {} });
+    if (!r.success) throw new Error(`${shrManifest.template}#${id}: ${JSON.stringify(r.errors)}`);
+    return r.bytecode;
+  };
+
+  const shrReusedModules = Object.fromEntries(
+    shrManifest.reusedV7Modules.map((id) => {
+      const b = compileShr(id);
+      const digest = '0x' + hex(sha256(b));
+      const exp = manifest.modules[id];
+      return [id, { len: b.length, ok: b.length === exp.len && digest === exp.sha256 }];
+    }),
+  );
+  const shrReusedShells = Object.fromEntries(
+    shrManifest.reusedV7Shells.map((id) => {
+      const b = compileShr('_redeem_' + id.slice('prevout_'.length));
+      const fp = '0x' + fingerprintBytecode(b).fingerprint;
+      const ok =
+        b.length === manifest.shell.len &&
+        hex(b.slice(0, 6)) === manifest.shell.prefixHex &&
+        hex(b.slice(38)) === manifest.shell.suffixHex &&
+        fp === manifest.shell.patternFingerprint;
+      return [id, { len: b.length, ok }];
+    }),
+  );
+  const shrReusedRouters = Object.fromEntries(
+    Object.entries(shrManifest.reusedV7Routers).map(([id, v7Id]) => {
+      const b = compileShr(id);
+      const fp = '0x' + fingerprintBytecode(b).fingerprint;
+      const exp = manifest.routers[v7Id];
+      return [id, { len: b.length, ok: b.length === exp.len && fp === exp.patternFingerprint }];
+    }),
+  );
+  const shrHelpers = Object.fromEntries(
+    Object.entries(shrManifest.helpers).map(([id, exp]) => {
+      const b = compileShr(id);
+      const digest = '0x' + hex(sha256(b));
+      return [
+        id,
+        {
+          len: b.length,
+          ...(exp.sha256 ? { sha256: digest } : {}),
+          ok: b.length === exp.len && (!exp.sha256 || digest === exp.sha256),
+        },
+      ];
+    }),
+  );
+  const shrModules = Object.fromEntries(
+    Object.entries(shrManifest.modules).map(([id, exp]) => {
+      const b = compileShr(id);
+      const digest = '0x' + hex(sha256(b));
+      return [id, { len: b.length, sha256: digest, ok: b.length === exp.len && digest === exp.sha256 }];
+    }),
+  );
+  const shrCompositions = {
+    statefulSplit:
+      hex(compileShr('stateful_cds')) ===
+      hex(compileShr('stateful_init')) + hex(compileShr('stateful_cds_core')),
+    hybridStatefulSplit:
+      hex(compileShr('hybrid_stateful_cds')) ===
+      hex(compileShr('hybrid_cds_prefix')) + hex(compileShr('stateful_cds')),
+    statelessSplit:
+      hex(compileShr('stateless_cds')) ===
+      hex(compileShr('stateless_init')) + hex(compileShr('stateless_cds_core')),
+  };
+  const shrincsOk =
+    Object.values(shrReusedModules).every((x) => x.ok) &&
+    Object.values(shrReusedShells).every((x) => x.ok) &&
+    Object.values(shrReusedRouters).every((x) => x.ok) &&
+    Object.values(shrHelpers).every((x) => x.ok) &&
+    Object.values(shrModules).every((x) => x.ok) &&
+    Object.values(shrCompositions).every(Boolean);
+
   const ok =
     Object.values(shells).every((s) => s.ok) &&
     Object.values(routers).every((r) => r.ok) &&
     Object.values(helpers).every((h) => h.ok) &&
     Object.values(modules).every((m) => m.ok) &&
-    Object.values(compositions).every(Boolean);
+    Object.values(compositions).every(Boolean) &&
+    shrincsOk;
 
-  return { ok, shells, routers, helpers, modules, compositions };
+  return {
+    ok,
+    shells,
+    routers,
+    helpers,
+    modules,
+    compositions,
+    shrincs: {
+      ok: shrincsOk,
+      reusedModules: shrReusedModules,
+      reusedShells: shrReusedShells,
+      reusedRouters: shrReusedRouters,
+      helpers: shrHelpers,
+      modules: shrModules,
+      compositions: shrCompositions,
+    },
+  };
 };
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
